@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
 import 'models.dart' show StreamItem;
+import 'settings_store.dart';
 
 /// جلسة تورنت جاهزة للتشغيل: رابط HTTP محلي يقدر المشغّل يقرأ منه
 class TorrentSession {
@@ -19,6 +20,9 @@ class TorrentService {
     if (_inited) return;
     await LibtorrentFlutter.init();
     _inited = true;
+    try {
+      TorrentDownloader.applyUploadLimit();
+    } catch (_) {}
   }
 
   static String magnetOf(StreamItem s) {
@@ -168,7 +172,7 @@ class TorrentDownloader {
 
   /// ينزّل ملف الفيديو المطلوب فقط (مهم لحزم المواسم)، والباقي أولويته صفر
   /// يرجع حجم الملف المختار (إن عرفته) بالبايت
-  static int? selectFile(int id, int? want) {
+  static ({int? size, String? path})? selectFile(int id, int? want) {
     final files = LibtorrentFlutter.instance.getFiles(id);
     if (files.isEmpty) return null;
     var idx = files.first.index;
@@ -188,17 +192,53 @@ class TorrentDownloader {
       }
     }
     int? chosen;
+    String? chosenPath;
     for (final f in files) {
       if (f.index == idx) {
         try {
           chosen = ((f as dynamic).size as num).toInt();
         } catch (_) {}
+        for (final read in <Object? Function()>[() => (f as dynamic).path, () => (f as dynamic).name]) {
+          try {
+            final v = read();
+            if (v is String && v.isNotEmpty) {
+              chosenPath = v;
+              break;
+            }
+          } catch (_) {}
+        }
       }
       try {
         _e.setFilePriority(id, f.index, f.index == idx ? 4 : 0);
       } catch (_) {}
     }
-    return chosen;
+    return (size: chosen, path: chosenPath);
+  }
+
+  /// يطبّق حد الرفع من الإعدادات على المحرك. يرجع false لو المكتبة ما تدعمه.
+  static bool applyUploadLimit() {
+    final kb = SettingsStore.uploadLimitKb;
+    final bytes = kb < 0 ? 0 : (kb == 0 ? 1024 : kb * 1024); // 0 = بدون حد بالمكتبة
+    final calls = <void Function()>[
+      () => _e.setUploadLimit(bytes),
+      () => _e.setUploadRateLimit(bytes),
+      () => _e.setUploadSpeedLimit(bytes),
+      () => _e.setUploadSpeed(bytes),
+    ];
+    for (final c in calls) {
+      try {
+        c();
+        return true;
+      } catch (_) {}
+    }
+    return kb < 0; // "بدون حد" هو الوضع الافتراضي فلا يحتاج دعم
+  }
+
+  /// يحفظ الإعداد ويطبّقه فوراً لو المحرك شغال (وإلا ينطبق أول ما يشتغل)
+  static Future<bool> changeUploadLimit(int kb) async {
+    await SettingsStore.setUploadLimitKb(kb);
+    if (!TorrentService._inited) return true;
+    return applyUploadLimit();
   }
 
   static void pause(int id) {

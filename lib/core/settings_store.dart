@@ -14,4 +14,12 @@ class SettingsStore {
   /// تنزيل بالواي فاي فقط
   static bool get wifiOnly => _box.get('wifiOnly', defaultValue: false) as bool;
   static Future<void> setWifiOnly(bool v) => _box.put('wifiOnly', v);
+
+  /// حد رفع التورنت بـ KB/s: -1 بدون حد، 0 أدنى حد (تقريباً إيقاف)
+  static int get uploadLimitKb => (_box.get('uploadKb', defaultValue: -1) as num).toInt();
+  static Future<void> setUploadLimitKb(int v) => _box.put('uploadKb', v);
+
+  /// تنبيه التورنت (يظهر مرة وحدة)
+  static bool get torrentNoticeSeen => _box.get('torrentNotice', defaultValue: false) as bool;
+  static Future<void> setTorrentNoticeSeen() => _box.put('torrentNotice', true);
 }

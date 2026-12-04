@@ -32,6 +32,8 @@ class DownloadRecord {
   int peers = 0;
   int? etaSec;
   bool waitingWifi = false;
+  bool queued = false; // تورنت بانتظار دوره
+  String? selPath; // مسار الملف المختار داخل التورنت
 
   DownloadRecord({
     required this.id,
@@ -110,6 +112,86 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, ({DateTime t, double p})> _last = {};
   final Map<String, double> _fracRate = {};
 
+  static const _maxActiveTorrents = 2;
+  int _lastStamp = 0;
+  final Set<String> _launching = {};
+  final Map<String, int> _engineByHash = {}; // تورنتات لسه بالمحرك (حتى بعد الاكتمال)
+  final Map<String, String> _dirByHash = {};
+  final Map<String, DateTime> _selectedAt = {};
+
+  int _stamp() {
+    final n = DateTime.now().millisecondsSinceEpoch;
+    _lastStamp = n > _lastStamp ? n : _lastStamp + 1;
+    return _lastStamp;
+  }
+
+  void refresh() => notifyListeners();
+
+  bool hasDownload(String videoId) => _records.values.any((r) =>
+      r.videoId == videoId &&
+      r.taskStatus != TaskStatus.failed &&
+      r.taskStatus != TaskStatus.canceled &&
+      r.taskStatus != TaskStatus.notFound);
+
+  static String _hashOf(String magnet) {
+    final m = RegExp(r'btih:([0-9a-zA-Z]+)').firstMatch(magnet);
+    return (m?.group(1) ?? magnet).toLowerCase();
+  }
+
+  /// تورنتات تتشارك نفس المجلد (حلقات من حزمة موسم وحدة)
+  bool _sharedDir(DownloadRecord r) =>
+      r.saveDir != null && _records.values.any((o) => o.id != r.id && o.isTorrent && o.saveDir == r.saveDir);
+
+  bool _holdsSlot(DownloadRecord r) =>
+      r.isTorrent &&
+      !r.waitingWifi &&
+      !r.isComplete &&
+      r.taskStatus != TaskStatus.paused &&
+      (_tids.containsKey(r.id) || _launching.contains(r.id));
+
+  /// جدولة: بحد أقصى [_maxActiveTorrents] تورنت بنفس الوقت، وحلقات نفس الحزمة وحدة ورا الثانية
+  void _pump() {
+    final holders = _records.values.where(_holdsSlot).toList();
+    var slots = _maxActiveTorrents - holders.length;
+    final hashes = {for (final r in holders) _hashOf(r.url)};
+    final pending = _records.values
+        .where((r) =>
+            r.isTorrent &&
+            !r.waitingWifi &&
+            !_tids.containsKey(r.id) &&
+            !_launching.contains(r.id) &&
+            (r.taskStatus == TaskStatus.enqueued || r.taskStatus == TaskStatus.running))
+        .toList()
+      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    var changed = false;
+    for (final r in pending) {
+      final h = _hashOf(r.url);
+      if (slots > 0 && !hashes.contains(h)) {
+        slots--;
+        hashes.add(h);
+        r.queued = false;
+        unawaited(_launch(r));
+      } else if (!r.queued) {
+        r.queued = true;
+        changed = true;
+      }
+    }
+    if (changed) notifyListeners();
+  }
+
+  /// يفرّغ مقبض التورنت بالمحرك. لو المجلد مشترك مع حلقات ثانية نوقفه بس (حتى ما تنحذف ملفاتها)
+  void _releaseEngine(DownloadRecord r, int? tid) {
+    final h = _hashOf(r.url);
+    if (_sharedDir(r)) {
+      if (tid != null) TorrentDownloader.pause(tid);
+      return;
+    }
+    final t = tid ?? _engineByHash[h];
+    if (t != null) TorrentService.stop(t);
+    _engineByHash.remove(h);
+    _dirByHash.remove(h);
+  }
+
   bool get wifiOnly => SettingsStore.wifiOnly;
   bool get _netAllowed => !wifiOnly || _onWifi;
 
@@ -137,8 +219,7 @@ class DownloadManager extends ChangeNotifier {
         final st = r.taskStatus;
         if (r.waitingWifi || (st != TaskStatus.running && st != TaskStatus.enqueued)) continue;
         final tid = _tids[r.id];
-        if (tid == null) continue;
-        TorrentDownloader.pause(tid);
+        if (tid != null) TorrentDownloader.pause(tid);
         r.waitingWifi = true;
         r.speed = 0;
         r.etaSec = null;
@@ -202,13 +283,10 @@ class DownloadManager extends ChangeNotifier {
     for (final r in _records.values.where((r) => r.isTorrent && !r.isComplete)) {
       final st = r.taskStatus;
       if (st == TaskStatus.running || st == TaskStatus.enqueued) {
-        if (_netAllowed) {
-          unawaited(_launch(r));
-        } else {
-          r.waitingWifi = true;
-        }
+        if (!_netAllowed) r.waitingWifi = true;
       }
     }
+    _pump();
   }
 
   void _onUpdate(TaskUpdate u) {
@@ -258,7 +336,8 @@ class DownloadManager extends ChangeNotifier {
     required String type,
   }) async {
     await _askNotificationPermission();
-    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    final stamp = _stamp();
+    final id = stamp.toString();
     final filename = 'dl_$id.${_ext(url)}';
     final r = DownloadRecord(
       id: id,
@@ -267,7 +346,7 @@ class DownloadManager extends ChangeNotifier {
       type: type,
       url: url,
       filename: filename,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
+      createdAt: stamp,
     );
     _records[id] = r;
     _persist(r);
@@ -305,7 +384,8 @@ class DownloadManager extends ChangeNotifier {
     required String videoId,
     required String type,
   }) async {
-    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    final stamp = _stamp();
+    final id = stamp.toString();
     final base = File(await _pathTask('x').filePath()).parent.path;
     final r = DownloadRecord(
       id: id,
@@ -314,7 +394,7 @@ class DownloadManager extends ChangeNotifier {
       type: type,
       url: magnet,
       filename: '',
-      createdAt: DateTime.now().millisecondsSinceEpoch,
+      createdAt: stamp,
       fileIdx: fileIdx,
       saveDir: '$base/t_$id',
       status: TaskStatus.enqueued.index,
@@ -324,7 +404,7 @@ class DownloadManager extends ChangeNotifier {
     await _askNotificationPermission();
     if (_netAllowed) {
       notifyListeners();
-      await _launch(r);
+      _pump();
     } else {
       r.waitingWifi = true; // يبدأ تلقائياً لما يتصل بالواي فاي
       notifyListeners();
@@ -333,18 +413,36 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> _launch(DownloadRecord r) async {
+    _launching.add(r.id);
     try {
-      final (tid, dir) = await TorrentDownloader.add(r.url, r.saveDir!);
+      final h = _hashOf(r.url);
+      final existing = _engineByHash[h];
+      int tid;
+      if (existing != null) {
+        // نفس الحزمة (مثلاً حلقة ثانية من نفس الموسم): نعيد استخدام التورنت بدل ما نضيفه مرتين
+        tid = existing;
+        r.saveDir = _dirByHash[h] ?? r.saveDir;
+        TorrentDownloader.resume(tid);
+      } else {
+        final (id, dir) = await TorrentDownloader.add(r.url, r.saveDir!);
+        tid = id;
+        r.saveDir = dir;
+        _engineByHash[h] = tid;
+        _dirByHash[h] = dir;
+      }
       _tids[r.id] = tid;
       _selected.remove(r.id);
+      _selectedAt.remove(r.id);
       _launchedAt[r.id] = DateTime.now();
-      r.saveDir = dir;
+      r.queued = false;
       r.status = TaskStatus.enqueued.index;
       _persist(r);
       _startPolling();
     } catch (_) {
       r.status = TaskStatus.failed.index;
       _persist(r);
+    } finally {
+      _launching.remove(r.id);
     }
     notifyListeners();
   }
@@ -355,9 +453,10 @@ class DownloadManager extends ChangeNotifier {
 
   void _fail(DownloadRecord r) {
     final tid = _tids.remove(r.id);
-    if (tid != null) TorrentService.stop(tid);
+    _releaseEngine(r, tid);
     r.status = TaskStatus.failed.index;
     _persist(r);
+    _pump();
   }
 
   void _tick() {
@@ -387,11 +486,14 @@ class DownloadManager extends ChangeNotifier {
         continue;
       }
       if (!_selected.contains(r.id)) {
-        int? size;
+        ({int? size, String? path})? sel;
         try {
-          size = TorrentDownloader.selectFile(tid, r.fileIdx);
+          sel = TorrentDownloader.selectFile(tid, r.fileIdx);
         } catch (_) {}
+        final size = sel?.size;
         if (size != null && size > 0) r.size = size;
+        r.selPath = sel?.path;
+        _selectedAt[r.id] = now;
         _selected.add(r.id);
         r.status = TaskStatus.running.index;
         _persist(r);
@@ -413,13 +515,16 @@ class DownloadManager extends ChangeNotifier {
       final bps = s.rate ?? ((r.size != null && r.size! > 0) ? fr * r.size! : 0.0);
       r.speed = bps < 0 ? 0 : bps;
       r.etaSec = fr > 0 ? ((1 - s.progress) / fr).round() : null;
-      r.progress = s.progress;
+      // بعد تبديل الملف داخل نفس التورنت (حزمة موسم) قد تبقى قراءة "مكتمل" قديمة لثواني
+      final settled = now.difference(_selectedAt[r.id] ?? now).inSeconds >= 5;
+      final stale = !settled && s.progress >= 0.999;
+      if (!stale) r.progress = s.progress;
       changed = true;
 
       measured++;
-      sumP += s.progress;
+      sumP += r.progress;
       sumSpeed += r.speed;
-      if (s.finished) _completeTorrent(r, tid);
+      if (s.finished && !stale) _completeTorrent(r, tid);
     }
     if (changed) notifyListeners();
 
@@ -434,12 +539,15 @@ class DownloadManager extends ChangeNotifier {
       _poll?.cancel();
       _poll = null;
     }
+    _pump();
   }
 
   Future<void> _completeTorrent(DownloadRecord r, int tid) async {
     _tids.remove(r.id); // حتى ما ينعاد الاكتمال بالدورة الجاية
+    _selected.remove(r.id);
+    _selectedAt.remove(r.id);
     TorrentDownloader.pause(tid); // نوقف الرفع (seeding)
-    final f = await _largestVideo(r.saveDir!);
+    final f = await _findVideo(r);
     if (f == null) {
       r.status = TaskStatus.failed.index;
     } else {
@@ -452,19 +560,33 @@ class DownloadManager extends ChangeNotifier {
     }
     _persist(r);
     notifyListeners();
+    _pump();
   }
 
-  Future<File?> _largestVideo(String dir) async {
+  /// ملف الفيديو الخاص بهالتنزيل: المسار المختار لو عرفناه، وإلا نبحث بالمجلد
+  Future<File?> _findVideo(DownloadRecord r) async {
+    final dir = r.saveDir!;
+    final sp = r.selPath;
+    if (sp != null && sp.isNotEmpty) {
+      final f = File(sp.startsWith('/') ? sp : '$dir/$sp');
+      if (await f.exists()) return f;
+    }
+    final shared = _sharedDir(r);
+    final claimed = {
+      for (final o in _records.values)
+        if (o.id != r.id && o.localPath != null) o.localPath!
+    };
     final re = RegExp(r'\.(mp4|mkv|avi|mov|webm|m4v|ts)$', caseSensitive: false);
     File? best;
-    var bestLen = -1;
+    var bestKey = -1;
     try {
       await for (final e in Directory(dir).list(recursive: true)) {
-        if (e is! File || !re.hasMatch(e.path)) continue;
-        final len = await e.length();
-        if (len > bestLen) {
+        if (e is! File || !re.hasMatch(e.path) || claimed.contains(e.path)) continue;
+        // مجلد مشترك: الأحدث تعديلاً (آخر ملف اكتمل)، وإلا الأكبر حجماً
+        final key = shared ? (await e.lastModified()).millisecondsSinceEpoch : await e.length();
+        if (key > bestKey) {
           best = e;
-          bestLen = len;
+          bestKey = key;
         }
       }
     } catch (_) {}
@@ -524,11 +646,13 @@ class DownloadManager extends ChangeNotifier {
       final tid = _tids[r.id];
       if (tid != null) TorrentDownloader.pause(tid);
       r.waitingWifi = false;
+      r.queued = false;
       r.speed = 0;
       r.etaSec = null;
       r.status = TaskStatus.paused.index;
       _persist(r);
       notifyListeners();
+      _pump();
       return;
     }
     final t = await FileDownloader().taskForId(r.id);
@@ -548,7 +672,11 @@ class DownloadManager extends ChangeNotifier {
         notifyListeners();
         _startPolling();
       } else {
-        await _launch(r); // بعد إعادة فتح التطبيق: نضيفه للمحرك من جديد
+        // بعد إعادة فتح التطبيق أو كان بالدور: ندخله بالجدولة
+        r.status = TaskStatus.enqueued.index;
+        _persist(r);
+        notifyListeners();
+        _pump();
       }
       return;
     }
@@ -559,12 +687,14 @@ class DownloadManager extends ChangeNotifier {
   Future<void> remove(DownloadRecord r) async {
     if (r.isTorrent) {
       final tid = _tids.remove(r.id);
-      if (tid != null) TorrentService.stop(tid);
+      final shared = _sharedDir(r);
+      _releaseEngine(r, tid);
       _selected.remove(r.id);
+      _selectedAt.remove(r.id);
       _launchedAt.remove(r.id);
       _last.remove(r.id);
       _fracRate.remove(r.id);
-      if (r.saveDir != null) {
+      if (r.saveDir != null && !shared) {
         try {
           final d = Directory(r.saveDir!);
           if (await d.exists()) await d.delete(recursive: true);
@@ -585,6 +715,7 @@ class DownloadManager extends ChangeNotifier {
     _records.remove(r.id);
     await _box.delete(r.id);
     notifyListeners();
+    _pump();
   }
 
   Future<void> retry(DownloadRecord r) async {
