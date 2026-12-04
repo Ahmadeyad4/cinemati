@@ -1,6 +1,7 @@
 import 'package:background_downloader/background_downloader.dart' show TaskStatus;
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
+import '../core/settings_store.dart';
 import '../widgets/torrent_settings.dart';
 import 'player_screen.dart';
 
@@ -63,6 +64,75 @@ class DownloadsScreen extends StatelessWidget {
     );
   }
 
+  /// مشاهدة تنزيل تورنت لسه ما اكتمل عبر بث محلي، والتنزيل يكمل بالخلفية
+  Future<void> _watch(BuildContext context, DownloadRecord r) async {
+    final dm = DownloadManager.instance;
+    final status = ValueNotifier<String>('جاري تجهيز المشاهدة...');
+    var cancelled = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(
+              child: ValueListenableBuilder<String>(
+                valueListenable: status,
+                builder: (_, v, __) => Text(v),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(context);
+            },
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+
+    ({String url, int? streamId})? sess;
+    Object? err;
+    try {
+      sess = await dm.openStream(r, onStatus: (m) => status.value = m, isCancelled: () => cancelled);
+    } catch (e) {
+      err = e;
+    }
+    if (cancelled || !context.mounted) {
+      if (sess != null) dm.endWatch(r, sess.streamId);
+      return;
+    }
+    Navigator.pop(context); // يسكّر الحوار
+    if (sess == null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذرت المشاهدة: $err')));
+      return;
+    }
+    final sub = await dm.subtitlePath(r);
+    if (!context.mounted) {
+      dm.endWatch(r, sess.streamId);
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(
+          url: sess!.url,
+          title: r.title,
+          videoId: r.videoId,
+          type: r.type,
+          subtitlePath: sub,
+        ),
+      ),
+    );
+    dm.endWatch(r, sess.streamId);
+  }
+
   @override
   Widget build(BuildContext context) {
     final dm = DownloadManager.instance;
@@ -89,8 +159,22 @@ class DownloadsScreen extends StatelessWidget {
               dm.refresh();
             },
           );
+          final seq = SwitchListTile(
+            dense: true,
+            title: const Text('تنزيل تسلسلي (شاهد أثناء التنزيل)'),
+            subtitle: const Text('يحمّل التورنت من أول الفيلم لآخره. أنسب للمشاهدة المبكرة، وقد يكون أبطأ شوي'),
+            value: SettingsStore.sequentialDownload,
+            onChanged: (v) async {
+              await SettingsStore.setSequentialDownload(v);
+              dm.refresh();
+            },
+          );
+          final settings = ExpansionTile(
+            title: const Text('إعدادات التنزيل'),
+            children: [wifi, seq, upload],
+          );
           if (list.isEmpty) {
-            return Column(children: [wifi, upload, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
+            return Column(children: [settings, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
           }
           final listView = ListView.builder(
             itemCount: list.length,
@@ -111,10 +195,18 @@ class DownloadsScreen extends StatelessWidget {
                       ),
                   ],
                 ),
-                onTap: r.isComplete ? () => _play(context, r) : null,
+                onTap: r.isComplete
+                    ? () => _play(context, r)
+                    : (dm.canWatchNow(r) ? () => _watch(context, r) : null),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (dm.canWatchNow(r))
+                      IconButton(
+                        icon: const Icon(Icons.play_circle_outline),
+                        tooltip: 'شاهد أثناء التنزيل',
+                        onPressed: () => _watch(context, r),
+                      ),
                     if (st == TaskStatus.running)
                       IconButton(icon: const Icon(Icons.pause), onPressed: () => dm.pause(r)),
                     if (st == TaskStatus.paused)
@@ -127,7 +219,7 @@ class DownloadsScreen extends StatelessWidget {
               );
             },
           );
-          return Column(children: [wifi, upload, Expanded(child: listView)]);
+          return Column(children: [settings, Expanded(child: listView)]);
         },
       ),
     );
