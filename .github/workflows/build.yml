@@ -75,20 +75,36 @@ jobs:
 
       - run: flutter pub get
 
+      - name: Check libtorrent prebuilt assets
+        run: |
+          for a in arm64-v8a armeabi-v7a x86_64; do
+            curl -sIL -o /dev/null -w "$a -> HTTP %{http_code}\n" \
+              "https://github.com/ayman708-UX/libtorrent_flutter/releases/download/v2.0.0/android-native-lib-$a.zip"
+          done
+
       - name: Build APK (يعيد تلقائياً لو Maven حظر الطلبات)
         run: |
           set -o pipefail
           for i in 1 2 3 4; do
             if flutter build apk --release --no-shrink --target-platform android-arm64 --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} 2>&1 | tee build.log; then exit 0; fi
             # نعيد المحاولة فقط لو الخطأ من الشبكة (حظر Maven 429 أو فشل تحميل)
-            if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end" build.log; then
+            if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end|download failed" build.log; then
               echo "خطأ بالكود وليس بالشبكة، ما نعيد المحاولة"
+              echo "===== الأخطاء الفعلية ====="
+              grep -nE "What went wrong|error:|CMake Error|FAILED:|ninja: build stopped" -A8 build.log | head -80
               exit 1
             fi
             echo "محاولة $i فشلت بسبب الشبكة، ننتظر دقيقة ونعيد..."
             sleep 60
           done
           exit 1
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
 
       - uses: actions/upload-artifact@v4
         with:
