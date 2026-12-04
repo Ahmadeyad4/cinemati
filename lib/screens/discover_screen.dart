@@ -28,7 +28,104 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     'catalog': 'كتالوج',
     'subtitles': 'ترجمات',
     'streams': 'مصادر تشغيل',
+    'saved': 'ملاحظاتي',
   };
+
+  /// الملاحظات المحفوظة أولاً، ثم القائمة المقترحة (بدون تكرار)
+  List<DirectoryEntry> _merge(List<DirectoryEntry> dir) {
+    final mine = [
+      for (final x in AddonStore.saved)
+        DirectoryEntry(name: x['name'] ?? '', description: x['note'] ?? '', url: x['url'] ?? '', tags: const ['saved'])
+    ];
+    final urls = mine.map((e) => AddonClient.normalize(e.url)).toSet();
+    return [...mine, ...dir.where((e) => !urls.contains(AddonClient.normalize(e.url)))];
+  }
+
+  bool _isSaved(DirectoryEntry e) => e.tags.contains('saved');
+
+  Future<void> _addNote() async {
+    final name = TextEditingController();
+    final url = TextEditingController(text: _query.trim().startsWith('http') || _query.trim().startsWith('stremio') ? _query.trim() : '');
+    final note = TextEditingController();
+    String? err;
+    bool busy = false;
+    await showDialog(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('حفظ إضافة بالملاحظات'),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم (مثلاً Torrentio)')),
+                TextField(
+                  controller: url,
+                  textDirection: TextDirection.ltr,
+                  decoration: InputDecoration(labelText: 'رابط الإضافة', errorText: err),
+                ),
+                TextField(controller: note, decoration: const InputDecoration(labelText: 'ملاحظة (اختياري)')),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final u = url.text.trim();
+                        if (u.isEmpty) return;
+                        set(() {
+                          busy = true;
+                          err = null;
+                        });
+                        try {
+                          final m = await AddonClient.fetchManifest(u); // نتأكد إنه رابط صالح
+                          await AddonStore.saveNote(
+                            name: name.text.trim().isEmpty ? m.name : name.text.trim(),
+                            url: AddonClient.normalize(u),
+                            note: note.text.trim(),
+                          );
+                          if (c.mounted) Navigator.pop(c);
+                        } catch (e) {
+                          set(() {
+                            busy = false;
+                            err = 'رابط غير صالح: $e';
+                          });
+                        }
+                      },
+                child: const Text('حفظ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    name.dispose();
+    url.dispose();
+    note.dispose();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _confirmRemove(DirectoryEntry e) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text('حذف ${e.name} من الملاحظات؟'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حذف')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      await AddonStore.removeNote(e.url);
+      if (mounted) setState(() {});
+    }
+  }
 
   bool _installed(DirectoryEntry e) => AddonStore.urls.contains(AddonClient.normalize(e.url));
 
@@ -61,14 +158,19 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('اكتشف الإضافات')),
+      appBar: AppBar(
+        title: const Text('اكتشف الإضافات'),
+        actions: [
+          IconButton(tooltip: 'حفظ رابط إضافة بالملاحظات', icon: const Icon(Icons.note_add_outlined), onPressed: _addNote),
+        ],
+      ),
       body: FutureBuilder<List<DirectoryEntry>>(
         future: _future,
         builder: (context, s) {
           if (s.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
-          final all = s.data ?? const <DirectoryEntry>[];
+          final all = _merge(s.data ?? const <DirectoryEntry>[]);
           final items = _filter(all);
           final looksLikeUrl = _query.trim().startsWith('http');
           return ListView(
@@ -152,10 +254,11 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                         ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
                         : Icon(_installed(e) ? Icons.check_circle : Icons.download, color: _installed(e) ? Colors.green : null),
                     onTap: (_installed(e) || _busy.contains(e.url)) ? null : () => _install(e),
+                    onLongPress: _isSaved(e) ? () => _confirmRemove(e) : null,
                   ),
                 ),
               const SizedBox(height: 8),
-              const Text('عندك رابط إضافة ثانية؟ ضيفها يدوياً من شاشة الإضافات.'),
+              const Text('احفظ روابط إضافاتك بزر الملاحظات فوق وتطلع بالبحث. اضغط مطولاً على إضافة محفوظة لحذفها.'),
             ],
           );
         },
