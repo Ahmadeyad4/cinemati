@@ -1,7 +1,10 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/models.dart';
+import '../core/season_download.dart';
 import '../core/tmdb.dart';
+import '../widgets/torrent_settings.dart';
+import 'downloads_screen.dart';
 import 'streams_screen.dart';
 
 class _Ids {
@@ -61,6 +64,100 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
+  /// تنزيل كل حلقات الموسم المعروض: نختار الجودة، ثم نبحث عن مصدر لكل حلقة ونبدأ التنزيل
+  Future<void> _downloadSeason(_Ids ids, List<Episode> eps) async {
+    final imdb = ids.imdb;
+    if (imdb == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ما لقيت معرّف IMDb لهذا المسلسل')),
+      );
+      return;
+    }
+    if (eps.isEmpty) return;
+    final quality = await showDialog<int>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: Text('تنزيل ${eps.length} حلقة من الموسم ${_season ?? ''}'),
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 0, 24, 8),
+            child: Text('اختر الجودة:'),
+          ),
+          for (final e in SeasonDownloader.qualityOptions.entries)
+            ListTile(title: Text(e.value), onTap: () => Navigator.pop(c, e.key)),
+        ],
+      ),
+    );
+    if (quality == null || !mounted) return;
+    if (!await confirmTorrentNotice(context) || !mounted) return;
+
+    final status = ValueNotifier<String>('جاري البحث عن المصادر...');
+    var cancelled = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(
+              child: ValueListenableBuilder<String>(
+                valueListenable: status,
+                builder: (_, v, __) => Text(v),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(context);
+            },
+            child: const Text('إيقاف'),
+          ),
+        ],
+      ),
+    );
+
+    SeasonDownloadResult? res;
+    Object? err;
+    try {
+      res = await SeasonDownloader.download(
+        imdb: imdb,
+        title: item.name,
+        episodes: eps,
+        quality: quality,
+        onProgress: (d, t) => status.value = 'جاري تجهيز الحلقات $d/$t',
+        isCancelled: () => cancelled,
+      );
+    } catch (e) {
+      err = e;
+    }
+    if (!mounted) return;
+    if (!cancelled) Navigator.pop(context); // يسكّر الحوار
+    final r = res;
+    final msg = r == null
+        ? 'تعذر التنزيل: $err'
+        : 'بدأ تنزيل ${r.started} حلقة'
+            '${r.skipped > 0 ? ' • ${r.skipped} موجودة مسبقاً' : ''}'
+            '${r.missing.isNotEmpty ? ' • بدون مصدر: ${r.missing.join('، ')}' : ''}';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'عرض',
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _actions(_Ids ids) {
     if (!isSeries) {
       return Padding(
@@ -108,9 +205,22 @@ class _DetailsScreenState extends State<DetailsScreen> {
               return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
             }
             if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('تعذر التحميل: ${s.error}'));
+            final eps = s.data ?? const <Episode>[];
             return Column(
               children: [
-                for (final ep in s.data ?? const <Episode>[])
+                if (eps.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.download),
+                        label: const Text('تنزيل كل الحلقات'),
+                        onPressed: () => _downloadSeason(ids, eps),
+                      ),
+                    ),
+                  ),
+                for (final ep in eps)
                   ListTile(
                     leading: ep.still != null
                         ? ClipRRect(

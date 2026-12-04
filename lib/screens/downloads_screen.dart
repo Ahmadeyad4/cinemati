@@ -1,6 +1,7 @@
 import 'package:background_downloader/background_downloader.dart' show TaskStatus;
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
+import '../widgets/torrent_settings.dart';
 import 'player_screen.dart';
 
 class DownloadsScreen extends StatelessWidget {
@@ -20,6 +21,7 @@ class DownloadsScreen extends StatelessWidget {
 
   String _statusText(DownloadRecord r) {
     if (r.waitingWifi && !r.isComplete) return 'بانتظار الواي فاي';
+    if (r.queued && r.isTorrent && r.taskStatus == TaskStatus.enqueued) return 'بانتظار الدور';
     switch (r.taskStatus) {
       case TaskStatus.enqueued:
         return r.isTorrent ? 'جاري جلب معلومات التورنت... (${r.peers} مصدر)' : 'بالانتظار';
@@ -77,8 +79,18 @@ class DownloadsScreen extends StatelessWidget {
             value: dm.wifiOnly,
             onChanged: (v) => dm.setWifiOnly(v),
           );
+          final upload = ListTile(
+            dense: true,
+            title: const Text('سرعة رفع التورنت'),
+            subtitle: Text(uploadLimitLabel()),
+            trailing: const Icon(Icons.chevron_left),
+            onTap: () async {
+              await showUploadLimitDialog(context);
+              dm.refresh();
+            },
+          );
           if (list.isEmpty) {
-            return Column(children: [wifi, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
+            return Column(children: [wifi, upload, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
           }
           final listView = ListView.builder(
             itemCount: list.length,
@@ -115,7 +127,7 @@ class DownloadsScreen extends StatelessWidget {
               );
             },
           );
-          return Column(children: [wifi, Expanded(child: listView)]);
+          return Column(children: [wifi, upload, Expanded(child: listView)]);
         },
       ),
     );

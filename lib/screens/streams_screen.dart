@@ -4,6 +4,7 @@ import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/download_manager.dart';
 import '../core/torrent_service.dart';
+import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
 
@@ -62,6 +63,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
   }
 
   Future<void> _downloadTorrent(StreamItem s) async {
+    if (!await confirmTorrentNotice(context) || !mounted) return;
     await DownloadManager.instance.startTorrent(
       magnet: TorrentService.magnetOf(s),
       fileIdx: s.fileIdx,
@@ -105,6 +107,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
 
   /// تورنت: نجهز الرابط المحلي، نشغّل، وبعد الإغلاق ننظف الملفات المؤقتة
   Future<void> _playTorrent(StreamItem s) async {
+    if (!await confirmTorrentNotice(context) || !mounted) return;
     final status = ValueNotifier<String>('جاري التجهيز...');
     var cancelled = false;
     showDialog(
