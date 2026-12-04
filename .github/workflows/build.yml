@@ -21,6 +21,7 @@ jobs:
           channel: stable
           cache: true
 
+      # يولّد مجلد android مرة وحدة لو مو موجود، ويرجّع ملفاتنا
       - name: Generate android folder
         run: |
           if [ ! -d android ]; then
@@ -34,8 +35,23 @@ jobs:
             sed -i 's|<application|<application android:usesCleartextTraffic="true"|' android/app/src/main/AndroidManifest.xml
           fi
 
+      # اسم التطبيق تحت الأيقونة
       - name: Set app label
         run: sed -i 's|android:label="[^"]*"|android:label="سينماتي"|' android/app/src/main/AndroidManifest.xml
+
+      # بعض الإضافات (file_picker) مبنية على android-34 وتحتاج 36 أو أعلى
+      - name: Force compileSdk 36 for all plugins
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/compile-sdk.gradle <<'EOF'
+          allprojects {
+            afterEvaluate { p ->
+              if (p.plugins.hasPlugin('com.android.library') || p.plugins.hasPlugin('com.android.application')) {
+                p.android.compileSdkVersion 36
+              }
+            }
+          }
+          EOF
 
       - run: flutter pub get
 
