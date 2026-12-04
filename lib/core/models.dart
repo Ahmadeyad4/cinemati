@@ -36,18 +36,31 @@ class StreamItem {
   final String? name;
   final String? title;
   final String? url; // رابط مباشر
-  final String? infoHash; // تورنت (غير مدعوم حالياً)
+  final String? infoHash; // تورنت
+  final int? fileIdx; // رقم الملف داخل التورنت (اختياري)
+  final List<String> sources; // tracker:udp://...  و  dht:...
   final String? externalUrl;
 
-  const StreamItem({this.name, this.title, this.url, this.infoHash, this.externalUrl});
+  const StreamItem({
+    this.name,
+    this.title,
+    this.url,
+    this.infoHash,
+    this.fileIdx,
+    this.sources = const [],
+    this.externalUrl,
+  });
 
   bool get isDirect => url != null;
+  bool get isTorrent => url == null && infoHash != null;
 
   factory StreamItem.fromJson(Map<String, dynamic> j) => StreamItem(
         name: j['name']?.toString(),
         title: (j['title'] ?? j['description'])?.toString(),
         url: j['url']?.toString(),
         infoHash: j['infoHash']?.toString(),
+        fileIdx: j['fileIdx'] is num ? (j['fileIdx'] as num).toInt() : int.tryParse('${j['fileIdx'] ?? ''}'),
+        sources: [for (final x in (j['sources'] as List? ?? const [])) x.toString()],
         externalUrl: j['externalUrl']?.toString(),
       );
 }
