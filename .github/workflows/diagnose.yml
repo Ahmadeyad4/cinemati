@@ -35,6 +35,29 @@ jobs:
       - name: Set app label
         run: sed -i 's|android:label="[^"]*"|android:label="سينماتي"|' android/app/src/main/AndroidManifest.xml
 
+      # يسجّل التطبيق كمعالج لروابط stremio:// حتى يظهر بقائمة "فتح باستخدام"
+      - name: Register stremio:// deep link
+        run: |
+          f=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'android:scheme="stremio"' "$f"; then
+            python3 - "$f" <<'PY'
+          import sys
+          f = sys.argv[1]
+          s = open(f, encoding="utf-8").read()
+          flt = """
+                  <intent-filter>
+                      <action android:name="android.intent.action.VIEW"/>
+                      <category android:name="android.intent.category.DEFAULT"/>
+                      <category android:name="android.intent.category.BROWSABLE"/>
+                      <data android:scheme="stremio"/>
+                  </intent-filter>
+              """
+          s = s.replace("</activity>", flt + "</activity>", 1)
+          open(f, "w", encoding="utf-8").write(s)
+          PY
+          fi
+          grep -n -B3 -A3 'scheme="stremio"' "$f"
+
       - name: Force compileSdk 36 for all plugins
         run: |
           mkdir -p ~/.gradle/init.d
