@@ -19,6 +19,10 @@ class SettingsStore {
   static int get uploadLimitKb => (_box.get('uploadKb', defaultValue: -1) as num).toInt();
   static Future<void> setUploadLimitKb(int v) => _box.put('uploadKb', v);
 
+  /// تنزيل تسلسلي (من أول الملف لآخره) للمشاهدة أثناء التنزيل
+  static bool get sequentialDownload => _box.get('sequential', defaultValue: false) as bool;
+  static Future<void> setSequentialDownload(bool v) => _box.put('sequential', v);
+
   /// تنبيه التورنت (يظهر مرة وحدة)
   static bool get torrentNoticeSeen => _box.get('torrentNotice', defaultValue: false) as bool;
   static Future<void> setTorrentNoticeSeen() => _box.put('torrentNotice', true);

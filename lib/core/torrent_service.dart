@@ -25,12 +25,36 @@ class TorrentService {
     } catch (_) {}
   }
 
+  /// متتبعات (trackers) عامة تنضاف لو المصدر جاي بعدد قليل منها، حتى نلقى مصادر أسرع.
+  /// القائمة هنا بمكان واحد: لو متتبع مات بدّله أو أضف غيره.
+  static const _publicTrackers = <String>[
+    'udp://tracker.opentrackr.org:1337/announce',
+    'udp://open.tracker.cl:1337/announce',
+    'udp://tracker.openbittorrent.com:6969/announce',
+    'udp://open.demonii.com:1337/announce',
+    'udp://exodus.desync.com:6969/announce',
+    'udp://tracker.torrent.eu.org:451/announce',
+    'udp://tracker.dler.org:6969/announce',
+    'udp://opentracker.io:6969/announce',
+    'udp://explodie.org:6969/announce',
+    'udp://tracker.tiny-vps.com:6969/announce',
+    'https://tracker.tamersunion.org:443/announce',
+  ];
+  static const _minTrackers = 5;
+
   static String magnetOf(StreamItem s) {
-    final b = StringBuffer('magnet:?xt=urn:btih:${s.infoHash}');
+    final trackers = <String>[];
     for (final src in s.sources) {
-      if (src.startsWith('tracker:')) {
-        b.write('&tr=${Uri.encodeComponent(src.substring(8))}');
+      if (src.startsWith('tracker:')) trackers.add(src.substring(8));
+    }
+    if (trackers.length < _minTrackers) {
+      for (final t in _publicTrackers) {
+        if (!trackers.contains(t)) trackers.add(t);
       }
+    }
+    final b = StringBuffer('magnet:?xt=urn:btih:${s.infoHash}');
+    for (final t in trackers) {
+      b.write('&tr=${Uri.encodeComponent(t)}');
     }
     return b.toString();
   }
@@ -172,7 +196,7 @@ class TorrentDownloader {
 
   /// ينزّل ملف الفيديو المطلوب فقط (مهم لحزم المواسم)، والباقي أولويته صفر
   /// يرجع حجم الملف المختار (إن عرفته) بالبايت
-  static ({int? size, String? path})? selectFile(int id, int? want) {
+  static ({int? size, String? path, int? idx})? selectFile(int id, int? want) {
     final files = LibtorrentFlutter.instance.getFiles(id);
     if (files.isEmpty) return null;
     var idx = files.first.index;
@@ -212,7 +236,7 @@ class TorrentDownloader {
         _e.setFilePriority(id, f.index, f.index == idx ? 4 : 0);
       } catch (_) {}
     }
-    return (size: chosen, path: chosenPath);
+    return (size: chosen, path: chosenPath, idx: idx);
   }
 
   /// يطبّق حد الرفع من الإعدادات على المحرك. يرجع false لو المكتبة ما تدعمه.
@@ -239,6 +263,77 @@ class TorrentDownloader {
     await SettingsStore.setUploadLimitKb(kb);
     if (!TorrentService._inited) return true;
     return applyUploadLimit();
+  }
+
+  /// تنزيل تسلسلي: القطع تنزل بالترتيب من أول الملف
+  static void setSequential(int id, bool on) {
+    if (!on) return;
+    final calls = <void Function()>[
+      () => _e.setSequentialDownload(id, true),
+      () => _e.setSequential(id, true),
+      () => _e.setSequentialDownload(id, sequential: true),
+    ];
+    for (final c in calls) {
+      try {
+        c();
+        return;
+      } catch (_) {}
+    }
+  }
+
+  /// يفتح بث محلي (http://127.0.0.1) لملف تورنت شغّال بالتنزيل، حتى نشاهده قبل ما يكتمل.
+  /// ما يوقف التورنت ولا يحذف ملفاته.
+  static Future<({String url, int? streamId})> streamExisting(
+    int tid,
+    int? fileIdx, {
+    void Function(String msg)? onStatus,
+    bool Function()? isCancelled,
+    Duration timeout = const Duration(seconds: 90),
+  }) async {
+    final engine = LibtorrentFlutter.instance;
+    final files = engine.getFiles(tid);
+    final useIdx = fileIdx != null && files.any((f) => f.index == fileIdx);
+    const cache = 1 << 40; // كبير حتى ما تنحذف القطع اللي نزلت
+    final StreamInfo info = useIdx
+        ? engine.startStream(tid, fileIndex: fileIdx!, maxCacheBytes: cache)
+        : engine.startStream(tid, maxCacheBytes: cache);
+    int? sid;
+    try {
+      sid = (info as dynamic).id as int?;
+    } catch (_) {}
+    final deadline = DateTime.now().add(timeout);
+    try {
+      while (true) {
+        if (isCancelled?.call() ?? false) throw Exception('أُلغي');
+        if (DateTime.now().isAfter(deadline)) {
+          throw Exception('انتهى الوقت: بداية الفيديو لسه ما نزلت. جرّب التنزيل التسلسلي');
+        }
+        final cur = engine.getStreamInfo(info.id);
+        if (cur != null && cur.isReady) break;
+        onStatus?.call('جاري التخزين المؤقت... ${cur?.bufferPct ?? 0}%');
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
+    } catch (_) {
+      stopStream(sid);
+      rethrow;
+    }
+    return (url: info.url, streamId: sid);
+  }
+
+  /// يسكّر البث المحلي فقط (التنزيل يكمل)
+  static void stopStream(int? id) {
+    if (id == null) return;
+    final calls = <void Function()>[
+      () => _e.stopStream(id),
+      () => _e.closeStream(id),
+      () => _e.disposeStream(id),
+    ];
+    for (final c in calls) {
+      try {
+        c();
+        return;
+      } catch (_) {}
+    }
   }
 
   static void pause(int id) {

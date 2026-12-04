@@ -34,6 +34,7 @@ class DownloadRecord {
   bool waitingWifi = false;
   bool queued = false; // تورنت بانتظار دوره
   String? selPath; // مسار الملف المختار داخل التورنت
+  int? selIdx; // رقم الملف المختار داخل التورنت
 
   DownloadRecord({
     required this.id,
@@ -118,6 +119,51 @@ class DownloadManager extends ChangeNotifier {
   final Map<String, int> _engineByHash = {}; // تورنتات لسه بالمحرك (حتى بعد الاكتمال)
   final Map<String, String> _dirByHash = {};
   final Map<String, DateTime> _selectedAt = {};
+  final Set<String> _watching = {}; // تنزيلات تنشاف الحين (ما نوقف تورنتها وقت الاكتمال)
+
+  /// نقدر نشاهد التنزيل الحين؟ (تورنت شغّال وملفه انختار)
+  bool canWatchNow(DownloadRecord r) =>
+      r.isTorrent &&
+      !r.isComplete &&
+      !r.waitingWifi &&
+      r.taskStatus == TaskStatus.running &&
+      _tids.containsKey(r.id) &&
+      _selected.contains(r.id);
+
+  /// يجهز رابط بث محلي لتنزيل لسه ما اكتمل
+  Future<({String url, int? streamId})> openStream(
+    DownloadRecord r, {
+    void Function(String msg)? onStatus,
+    bool Function()? isCancelled,
+  }) async {
+    final tid = _tids[r.id];
+    if (tid == null) throw Exception('التنزيل مو شغّال حالياً');
+    _watching.add(r.id);
+    try {
+      return await TorrentDownloader.streamExisting(
+        tid,
+        r.fileIdx ?? r.selIdx,
+        onStatus: onStatus,
+        isCancelled: isCancelled,
+      );
+    } catch (_) {
+      _watching.remove(r.id);
+      rethrow;
+    }
+  }
+
+  /// انتهت المشاهدة: نسكّر البث، ولو التنزيل اكتمل أثناءها نوقف التورنت (الرفع)
+  void endWatch(DownloadRecord r, int? streamId) {
+    TorrentDownloader.stopStream(streamId);
+    _watching.remove(r.id);
+    if (r.isComplete) {
+      final h = _hashOf(r.url);
+      final t = _engineByHash[h];
+      if (t != null && !_records.values.any((o) => _holdsSlot(o) && _hashOf(o.url) == h)) {
+        TorrentDownloader.pause(t);
+      }
+    }
+  }
 
   int _stamp() {
     final n = DateTime.now().millisecondsSinceEpoch;
@@ -486,13 +532,15 @@ class DownloadManager extends ChangeNotifier {
         continue;
       }
       if (!_selected.contains(r.id)) {
-        ({int? size, String? path})? sel;
+        ({int? size, String? path, int? idx})? sel;
         try {
           sel = TorrentDownloader.selectFile(tid, r.fileIdx);
         } catch (_) {}
         final size = sel?.size;
         if (size != null && size > 0) r.size = size;
         r.selPath = sel?.path;
+        r.selIdx = sel?.idx;
+        TorrentDownloader.setSequential(tid, SettingsStore.sequentialDownload);
         _selectedAt[r.id] = now;
         _selected.add(r.id);
         r.status = TaskStatus.running.index;
@@ -546,7 +594,7 @@ class DownloadManager extends ChangeNotifier {
     _tids.remove(r.id); // حتى ما ينعاد الاكتمال بالدورة الجاية
     _selected.remove(r.id);
     _selectedAt.remove(r.id);
-    TorrentDownloader.pause(tid); // نوقف الرفع (seeding)
+    if (!_watching.contains(r.id)) TorrentDownloader.pause(tid); // نوقف الرفع (seeding)
     final f = await _findVideo(r);
     if (f == null) {
       r.status = TaskStatus.failed.index;
@@ -691,6 +739,7 @@ class DownloadManager extends ChangeNotifier {
       _releaseEngine(r, tid);
       _selected.remove(r.id);
       _selectedAt.remove(r.id);
+      _watching.remove(r.id);
       _launchedAt.remove(r.id);
       _last.remove(r.id);
       _fracRate.remove(r.id);
