@@ -1,0 +1,89 @@
+import 'dart:convert';
+import 'package:http/http.dart' as http;
+import 'models.dart';
+
+/// المفتاح يتمرر وقت البناء: --dart-define=TMDB_KEY=xxxx
+class Tmdb {
+  static const _key = String.fromEnvironment('TMDB_KEY');
+  static const _base = 'https://api.themoviedb.org/3';
+  static const _img = 'https://image.tmdb.org/t/p/w500';
+  static const _imgBig = 'https://image.tmdb.org/t/p/w1280';
+
+  static Future<Map<String, dynamic>> _get(String path, [Map<String, String> q = const {}]) async {
+    if (_key.isEmpty) throw Exception('TMDB_KEY غير موجود');
+    final uri = Uri.parse('$_base$path').replace(queryParameters: {
+      'api_key': _key,
+      'language': 'ar',
+      ...q,
+    });
+    final r = await http.get(uri).timeout(const Duration(seconds: 15));
+    if (r.statusCode != 200) throw Exception('TMDB ${r.statusCode}');
+    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+  }
+
+  static MetaItem _fromJson(Map<String, dynamic> j, String tmdbType) {
+    final date = (j['release_date'] ?? j['first_air_date'] ?? '').toString();
+    return MetaItem(
+      id: j['id'].toString(),
+      type: tmdbType == 'tv' ? 'series' : 'movie',
+      isTmdb: true,
+      name: (j['title'] ?? j['name'] ?? '').toString(),
+      poster: j['poster_path'] != null ? '$_img${j['poster_path']}' : null,
+      background: j['backdrop_path'] != null ? '$_imgBig${j['backdrop_path']}' : null,
+      description: j['overview']?.toString(),
+      year: date.length >= 4 ? date.substring(0, 4) : null,
+    );
+  }
+
+  /// type: 'movie' أو 'tv'
+  static Future<List<MetaItem>> trending(String type) async {
+    final j = await _get('/trending/$type/week');
+    return [for (final x in (j['results'] as List)) _fromJson(x as Map<String, dynamic>, type)];
+  }
+
+  static Future<List<MetaItem>> popular(String type) async {
+    final j = await _get('/$type/popular');
+    return [for (final x in (j['results'] as List)) _fromJson(x as Map<String, dynamic>, type)];
+  }
+
+  /// إضافات ستريميو تشتغل بمعرّف IMDb (tt...) مو معرّف TMDB، فنحتاج هذا قبل طلب المصادر
+  static Future<String?> imdbId(MetaItem m) async {
+    final t = m.type == 'series' ? 'tv' : 'movie';
+    final j = await _get('/$t/${m.id}/external_ids');
+    return j['imdb_id'] as String?;
+  }
+
+  /// من معرّف IMDb (يجي من كتالوجات الإضافات) إلى معرّف TMDB
+  static Future<String?> findByImdb(String imdb, String type) async {
+    final j = await _get('/find/$imdb', {'external_source': 'imdb_id'});
+    final list = (j[type == 'series' ? 'tv_results' : 'movie_results'] as List?) ?? const [];
+    return list.isEmpty ? null : (list.first as Map)['id'].toString();
+  }
+
+  static Future<List<SeasonInfo>> seasons(String tmdbId) async {
+    final j = await _get('/tv/$tmdbId');
+    return [
+      for (final s in (j['seasons'] as List? ?? const []))
+        if ((s['season_number'] as int) > 0)
+          SeasonInfo(
+            number: s['season_number'] as int,
+            name: (s['name'] ?? '').toString(),
+            episodeCount: (s['episode_count'] ?? 0) as int,
+          )
+    ];
+  }
+
+  static Future<List<Episode>> episodes(String tmdbId, int season) async {
+    final j = await _get('/tv/$tmdbId/season/$season');
+    return [
+      for (final e in (j['episodes'] as List? ?? const []))
+        Episode(
+          season: season,
+          number: e['episode_number'] as int,
+          name: (e['name'] ?? '').toString(),
+          overview: e['overview']?.toString(),
+          still: e['still_path'] != null ? 'https://image.tmdb.org/t/p/w300${e['still_path']}' : null,
+        )
+    ];
+  }
+}
