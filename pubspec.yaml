@@ -19,6 +19,7 @@ dependencies:
   media_kit_video: ^1.2.4
   media_kit_libs_video: ^1.0.4
   libtorrent_flutter: 1.6.9
+  app_links: ^6.3.2
 
 flutter:
   uses-material-design: true
