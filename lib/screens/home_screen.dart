@@ -8,6 +8,7 @@ import '../widgets/poster_row.dart';
 import 'addons_screen.dart';
 import 'discover_screen.dart';
 import 'downloads_screen.dart';
+import 'search_screen.dart';
 
 class _RowData {
   final String title;
@@ -77,6 +78,14 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('سينماتي'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.search),
+            tooltip: 'بحث',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SearchScreen()),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.download),
             tooltip: 'التنزيلات',
