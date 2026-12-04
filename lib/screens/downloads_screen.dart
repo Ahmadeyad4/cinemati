@@ -6,11 +6,25 @@ import 'player_screen.dart';
 class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({super.key});
 
+  String _torrentLine(DownloadRecord r) {
+    final parts = <String>['جاري التنزيل ${(r.progress * 100).round()}%'];
+    if (r.speed > 0) parts.add(DownloadManager.fmtSpeed(r.speed));
+    if (r.etaSec != null) parts.add('باقي ${DownloadManager.fmtEta(r.etaSec!)}');
+    final size = r.size;
+    if (size != null && size > 0) {
+      parts.add('${(size * r.progress / 1048576).round()} / ${(size / 1048576).round()} MB');
+    }
+    parts.add('${r.peers} مصدر');
+    return parts.join(' • ');
+  }
+
   String _statusText(DownloadRecord r) {
+    if (r.waitingWifi && !r.isComplete) return 'بانتظار الواي فاي';
     switch (r.taskStatus) {
       case TaskStatus.enqueued:
-        return r.isTorrent ? 'جاري جلب معلومات التورنت...' : 'بالانتظار';
+        return r.isTorrent ? 'جاري جلب معلومات التورنت... (${r.peers} مصدر)' : 'بالانتظار';
       case TaskStatus.running:
+        if (r.isTorrent) return _torrentLine(r);
         return 'جاري التنزيل ${(r.progress * 100).round()}%';
       case TaskStatus.complete:
         final mb = r.size != null && r.size! > 0 ? ' • ${(r.size! / 1048576).round()} MB' : '';
@@ -56,8 +70,17 @@ class DownloadsScreen extends StatelessWidget {
         animation: dm,
         builder: (context, _) {
           final list = dm.all;
-          if (list.isEmpty) return const Center(child: Text('ما كو تنزيلات'));
-          return ListView.builder(
+          final wifi = SwitchListTile(
+            dense: true,
+            title: const Text('التنزيل بالواي فاي فقط'),
+            subtitle: const Text('يوقف التنزيل عند الاتصال بالبيانات ويكمل لما يرجع الواي فاي'),
+            value: dm.wifiOnly,
+            onChanged: (v) => dm.setWifiOnly(v),
+          );
+          if (list.isEmpty) {
+            return Column(children: [wifi, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
+          }
+          final listView = ListView.builder(
             itemCount: list.length,
             itemBuilder: (_, i) {
               final r = list[i];
@@ -92,6 +115,7 @@ class DownloadsScreen extends StatelessWidget {
               );
             },
           );
+          return Column(children: [wifi, Expanded(child: listView)]);
         },
       ),
     );
