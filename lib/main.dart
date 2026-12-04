@@ -8,11 +8,28 @@ import 'screens/home_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
-  await AddonStore.init(); // يهيّئ Hive
-  await ProgressStore.init();
-  await SettingsStore.init();
-  await DownloadManager.instance.init();
+  try {
+    MediaKit.ensureInitialized();
+    await AddonStore.init(); // يهيّئ Hive
+    await ProgressStore.init();
+    await SettingsStore.init();
+    await DownloadManager.instance.init();
+  } catch (e, st) {
+    // بدل ما يسكّر التطبيق، نعرض سبب الخطأ على الشاشة
+    runApp(MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(useMaterial3: true),
+      home: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: SelectableText('خطأ بالتشغيل:\n$e\n\n$st', textDirection: TextDirection.ltr),
+          ),
+        ),
+      ),
+    ));
+    return;
+  }
   runApp(const CinematiApp());
 }
 
