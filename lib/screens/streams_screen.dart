@@ -58,6 +58,21 @@ class _StreamsScreenState extends State<StreamsScreen> {
       videoId: widget.videoId,
       type: widget.type,
     );
+    _showStarted();
+  }
+
+  Future<void> _downloadTorrent(StreamItem s) async {
+    await DownloadManager.instance.startTorrent(
+      magnet: TorrentService.magnetOf(s),
+      fileIdx: s.fileIdx,
+      title: widget.title,
+      videoId: widget.videoId,
+      type: widget.type,
+    );
+    _showStarted();
+  }
+
+  void _showStarted() {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -198,7 +213,13 @@ class _StreamsScreenState extends State<StreamsScreen> {
                               tooltip: 'تنزيل',
                               onPressed: () => _download(st),
                             )
-                          : null,
+                          : (st.isTorrent
+                              ? IconButton(
+                                  icon: const Icon(Icons.download),
+                                  tooltip: 'تنزيل التورنت',
+                                  onPressed: () => _downloadTorrent(st),
+                                )
+                              : null),
                       onTap: st.isDirect ? () => _play(st) : (st.isTorrent ? () => _playTorrent(st) : null),
                     ),
               ],

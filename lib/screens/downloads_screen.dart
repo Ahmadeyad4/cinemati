@@ -9,7 +9,7 @@ class DownloadsScreen extends StatelessWidget {
   String _statusText(DownloadRecord r) {
     switch (r.taskStatus) {
       case TaskStatus.enqueued:
-        return 'بالانتظار';
+        return r.isTorrent ? 'جاري جلب معلومات التورنت...' : 'بالانتظار';
       case TaskStatus.running:
         return 'جاري التنزيل ${(r.progress * 100).round()}%';
       case TaskStatus.complete:
