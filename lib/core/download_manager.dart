@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'addon.dart';
 import 'addon_store.dart';
 import 'models.dart';
+import 'torrent_service.dart';
 
 class DownloadRecord {
   final String id;
@@ -18,6 +20,9 @@ class DownloadRecord {
   int status; // TaskStatus.index
   double progress; // 0..1
   int? size; // بايت
+  int? fileIdx; // تورنت: رقم الملف المطلوب
+  String? saveDir; // تورنت: مجلد الحفظ
+  String? localPath; // تورنت: مسار الفيديو بعد الاكتمال
 
   DownloadRecord({
     required this.id,
@@ -31,7 +36,12 @@ class DownloadRecord {
     this.status = 0,
     this.progress = 0,
     this.size,
+    this.fileIdx,
+    this.saveDir,
+    this.localPath,
   });
+
+  bool get isTorrent => url.startsWith('magnet:');
 
   TaskStatus get taskStatus => TaskStatus.values[status.clamp(0, TaskStatus.values.length - 1)];
   bool get isComplete => taskStatus == TaskStatus.complete;
@@ -48,6 +58,9 @@ class DownloadRecord {
         'status': status,
         'progress': progress,
         'size': size,
+        'fileIdx': fileIdx,
+        'saveDir': saveDir,
+        'localPath': localPath,
       };
 
   factory DownloadRecord.fromJson(Map<String, dynamic> j) => DownloadRecord(
@@ -62,6 +75,9 @@ class DownloadRecord {
         status: j['status'] as int,
         progress: (j['progress'] as num).toDouble(),
         size: j['size'] as int?,
+        fileIdx: j['fileIdx'] as int?,
+        saveDir: j['saveDir'] as String?,
+        localPath: j['localPath'] as String?,
       );
 }
 
@@ -76,6 +92,10 @@ class DownloadManager extends ChangeNotifier {
   late Box _box;
   final Map<String, DownloadRecord> _records = {};
   bool _askedNotif = false;
+  final Map<String, int> _tids = {}; // رقم السجل -> رقم التورنت بالمحرك
+  final Set<String> _selected = {};
+  final Map<String, DateTime> _launchedAt = {};
+  Timer? _poll;
 
   List<DownloadRecord> get all {
     final l = _records.values.toList();
@@ -108,6 +128,12 @@ class DownloadManager extends ChangeNotifier {
     d.updates.listen(_onUpdate);
     await d.trackTasks();
     await d.resumeFromBackground(); // يستلم تحديثات صارت والتطبيق مسكّر
+
+    // تورنتات كانت شغالة قبل ما يتسكر التطبيق: نكمّلها (بدون انتظار حتى ما يتأخر فتح التطبيق)
+    for (final r in _records.values.where((r) => r.isTorrent && !r.isComplete)) {
+      final st = r.taskStatus;
+      if (st == TaskStatus.running || st == TaskStatus.enqueued) unawaited(_launch(r));
+    }
   }
 
   void _onUpdate(TaskUpdate u) {
@@ -194,6 +220,136 @@ class DownloadManager extends ChangeNotifier {
     _saveSubtitle(r); // بالتوازي، بدون انتظار
   }
 
+  // ───────────── تنزيل التورنت ─────────────
+
+  Future<void> startTorrent({
+    required String magnet,
+    int? fileIdx,
+    required String title,
+    required String videoId,
+    required String type,
+  }) async {
+    final id = DateTime.now().millisecondsSinceEpoch.toString();
+    final base = File(await _pathTask('x').filePath()).parent.path;
+    final r = DownloadRecord(
+      id: id,
+      title: title,
+      videoId: videoId,
+      type: type,
+      url: magnet,
+      filename: '',
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      fileIdx: fileIdx,
+      saveDir: '$base/t_$id',
+      status: TaskStatus.enqueued.index,
+    );
+    _records[id] = r;
+    _persist(r);
+    notifyListeners();
+    await _launch(r);
+    _saveSubtitle(r);
+  }
+
+  Future<void> _launch(DownloadRecord r) async {
+    try {
+      final (tid, dir) = await TorrentDownloader.add(r.url, r.saveDir!);
+      _tids[r.id] = tid;
+      _selected.remove(r.id);
+      _launchedAt[r.id] = DateTime.now();
+      r.saveDir = dir;
+      r.status = TaskStatus.enqueued.index;
+      _persist(r);
+      _startPolling();
+    } catch (_) {
+      r.status = TaskStatus.failed.index;
+      _persist(r);
+    }
+    notifyListeners();
+  }
+
+  void _startPolling() {
+    _poll ??= Timer.periodic(const Duration(seconds: 2), (_) => _tick());
+  }
+
+  void _fail(DownloadRecord r) {
+    final tid = _tids.remove(r.id);
+    if (tid != null) TorrentService.stop(tid);
+    r.status = TaskStatus.failed.index;
+    _persist(r);
+  }
+
+  void _tick() {
+    var active = false;
+    var changed = false;
+    for (final r in _records.values.where((r) => r.isTorrent).toList()) {
+      final tid = _tids[r.id];
+      if (tid == null || r.taskStatus == TaskStatus.paused) continue;
+      active = true;
+      final s = TorrentDownloader.snap(tid);
+      if (s == null) continue;
+      if (!s.hasMetadata) {
+        final t = _launchedAt[r.id];
+        if (t != null && DateTime.now().difference(t) > const Duration(minutes: 5)) {
+          _fail(r); // ما لكينا مصادر
+          changed = true;
+        }
+        continue;
+      }
+      if (!_selected.contains(r.id)) {
+        try {
+          TorrentDownloader.selectFile(tid, r.fileIdx);
+        } catch (_) {}
+        _selected.add(r.id);
+        r.status = TaskStatus.running.index;
+        _persist(r);
+        changed = true;
+      }
+      if ((s.progress - r.progress).abs() > 0.001) {
+        r.progress = s.progress;
+        changed = true;
+      }
+      if (s.finished) _completeTorrent(r, tid);
+    }
+    if (changed) notifyListeners();
+    if (!active) {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  Future<void> _completeTorrent(DownloadRecord r, int tid) async {
+    _tids.remove(r.id); // حتى ما ينعاد الاكتمال بالدورة الجاية
+    TorrentDownloader.pause(tid); // نوقف الرفع (seeding)
+    final f = await _largestVideo(r.saveDir!);
+    if (f == null) {
+      r.status = TaskStatus.failed.index;
+    } else {
+      r.localPath = f.path;
+      r.size = await f.length();
+      r.progress = 1;
+      r.status = TaskStatus.complete.index;
+    }
+    _persist(r);
+    notifyListeners();
+  }
+
+  Future<File?> _largestVideo(String dir) async {
+    final re = RegExp(r'\.(mp4|mkv|avi|mov|webm|m4v|ts)$', caseSensitive: false);
+    File? best;
+    var bestLen = -1;
+    try {
+      await for (final e in Directory(dir).list(recursive: true)) {
+        if (e is! File || !re.hasMatch(e.path)) continue;
+        final len = await e.length();
+        if (len > bestLen) {
+          best = e;
+          bestLen = len;
+        }
+      }
+    } catch (_) {}
+    return best;
+  }
+
   Future<List<SubtitleItem>> _fetchSubs(String type, String videoId) async {
     final manifests = <AddonManifest>[];
     await Future.wait(AddonStore.urls.map((u) async {
@@ -233,7 +389,8 @@ class DownloadManager extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<String> videoPath(DownloadRecord r) => _pathTask(r.filename).filePath();
+  Future<String> videoPath(DownloadRecord r) async =>
+      r.localPath ?? await _pathTask(r.filename).filePath();
 
   Future<String?> subtitlePath(DownloadRecord r) async {
     if (r.subFilename == null) return null;
@@ -242,16 +399,49 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> pause(DownloadRecord r) async {
+    if (r.isTorrent) {
+      final tid = _tids[r.id];
+      if (tid != null) TorrentDownloader.pause(tid);
+      r.status = TaskStatus.paused.index;
+      _persist(r);
+      notifyListeners();
+      return;
+    }
     final t = await FileDownloader().taskForId(r.id);
     if (t is DownloadTask) await FileDownloader().pause(t);
   }
 
   Future<void> resume(DownloadRecord r) async {
+    if (r.isTorrent) {
+      final tid = _tids[r.id];
+      if (tid != null) {
+        TorrentDownloader.resume(tid);
+        r.status = (_selected.contains(r.id) ? TaskStatus.running : TaskStatus.enqueued).index;
+        _persist(r);
+        notifyListeners();
+        _startPolling();
+      } else {
+        await _launch(r); // بعد إعادة فتح التطبيق: نضيفه للمحرك من جديد
+      }
+      return;
+    }
     final t = await FileDownloader().taskForId(r.id);
     if (t is DownloadTask) await FileDownloader().resume(t);
   }
 
   Future<void> remove(DownloadRecord r) async {
+    if (r.isTorrent) {
+      final tid = _tids.remove(r.id);
+      if (tid != null) TorrentService.stop(tid);
+      _selected.remove(r.id);
+      _launchedAt.remove(r.id);
+      if (r.saveDir != null) {
+        try {
+          final d = Directory(r.saveDir!);
+          if (await d.exists()) await d.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
     try {
       await FileDownloader().cancelTaskWithId(r.id);
     } catch (_) {}
@@ -270,7 +460,12 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> retry(DownloadRecord r) async {
     final url = r.url, title = r.title, videoId = r.videoId, type = r.type;
+    final idx = r.fileIdx;
     await remove(r);
-    await start(url: url, title: title, videoId: videoId, type: type);
+    if (url.startsWith('magnet:')) {
+      await startTorrent(magnet: url, fileIdx: idx, title: title, videoId: videoId, type: type);
+    } else {
+      await start(url: url, title: title, videoId: videoId, type: type);
+    }
   }
 }
