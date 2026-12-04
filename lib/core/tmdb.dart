@@ -41,6 +41,26 @@ class Tmdb {
     return [for (final x in (j['results'] as List)) _fromJson(x as Map<String, dynamic>, type)];
   }
 
+  /// بحث بالأفلام والمسلسلات معاً (عربي أو إنكليزي)، مرتب حسب الشهرة
+  static Future<List<MetaItem>> search(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final res = await Future.wait([
+      _get('/search/movie', {'query': q, 'include_adult': 'false'}),
+      _get('/search/tv', {'query': q, 'include_adult': 'false'}),
+    ]);
+    final scored = <MapEntry<double, MetaItem>>[];
+    for (var i = 0; i < 2; i++) {
+      final type = i == 0 ? 'movie' : 'tv';
+      for (final x in (res[i]['results'] as List)) {
+        final m = x as Map<String, dynamic>;
+        scored.add(MapEntry((m['popularity'] as num?)?.toDouble() ?? 0, _fromJson(m, type)));
+      }
+    }
+    scored.sort((a, b) => b.key.compareTo(a.key));
+    return [for (final e in scored) e.value];
+  }
+
   static Future<List<MetaItem>> popular(String type) async {
     final j = await _get('/$type/popular');
     return [for (final x in (j['results'] as List)) _fromJson(x as Map<String, dynamic>, type)];
