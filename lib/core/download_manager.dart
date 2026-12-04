@@ -1,11 +1,14 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:background_downloader/background_downloader.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'addon.dart';
 import 'addon_store.dart';
+import 'foreground_service.dart';
 import 'models.dart';
+import 'settings_store.dart';
 import 'torrent_service.dart';
 
 class DownloadRecord {
@@ -23,6 +26,12 @@ class DownloadRecord {
   int? fileIdx; // تورنت: رقم الملف المطلوب
   String? saveDir; // تورنت: مجلد الحفظ
   String? localPath; // تورنت: مسار الفيديو بعد الاكتمال
+
+  // حالة لحظية (ما تنحفظ)
+  double speed = 0; // بايت/ثانية
+  int peers = 0;
+  int? etaSec;
+  bool waitingWifi = false;
 
   DownloadRecord({
     required this.id,
@@ -96,6 +105,58 @@ class DownloadManager extends ChangeNotifier {
   final Set<String> _selected = {};
   final Map<String, DateTime> _launchedAt = {};
   Timer? _poll;
+  StreamSubscription? _netSub;
+  bool _onWifi = true;
+  final Map<String, ({DateTime t, double p})> _last = {};
+  final Map<String, double> _fracRate = {};
+
+  bool get wifiOnly => SettingsStore.wifiOnly;
+  bool get _netAllowed => !wifiOnly || _onWifi;
+
+  Future<void> setWifiOnly(bool v) async {
+    await SettingsStore.setWifiOnly(v);
+    _applyNetwork();
+  }
+
+  static bool _isWifi(dynamic r) {
+    final list = r is Iterable ? r.toList() : [r];
+    return list.any((e) {
+      final s = e.toString().toLowerCase();
+      return s.contains('wifi') || s.contains('ethernet');
+    });
+  }
+
+  /// عند تغيّر الشبكة: نوقف تورنتات التنزيل لو انقطع الواي فاي، ونكمّلها لما يرجع
+  void _applyNetwork() {
+    if (_netAllowed) {
+      for (final r in _records.values.where((r) => r.waitingWifi).toList()) {
+        unawaited(resume(r));
+      }
+    } else {
+      for (final r in _records.values.where((r) => r.isTorrent).toList()) {
+        final st = r.taskStatus;
+        if (r.waitingWifi || (st != TaskStatus.running && st != TaskStatus.enqueued)) continue;
+        final tid = _tids[r.id];
+        if (tid == null) continue;
+        TorrentDownloader.pause(tid);
+        r.waitingWifi = true;
+        r.speed = 0;
+        r.etaSec = null;
+      }
+    }
+    notifyListeners();
+  }
+
+  static String fmtSpeed(double bps) {
+    if (bps >= 1048576) return '${(bps / 1048576).toStringAsFixed(1)} MB/s';
+    return '${(bps / 1024).round()} KB/s';
+  }
+
+  static String fmtEta(int s) {
+    if (s < 60) return '$s ث';
+    if (s < 3600) return '${(s / 60).ceil()} د';
+    return '${s ~/ 3600} س ${(s % 3600) ~/ 60} د';
+  }
 
   List<DownloadRecord> get all {
     final l = _records.values.toList();
@@ -129,10 +190,24 @@ class DownloadManager extends ChangeNotifier {
     await d.trackTasks();
     await d.resumeFromBackground(); // يستلم تحديثات صارت والتطبيق مسكّر
 
+    try {
+      _onWifi = _isWifi(await Connectivity().checkConnectivity());
+      _netSub = Connectivity().onConnectivityChanged.listen((r) {
+        _onWifi = _isWifi(r);
+        _applyNetwork();
+      });
+    } catch (_) {}
+
     // تورنتات كانت شغالة قبل ما يتسكر التطبيق: نكمّلها (بدون انتظار حتى ما يتأخر فتح التطبيق)
     for (final r in _records.values.where((r) => r.isTorrent && !r.isComplete)) {
       final st = r.taskStatus;
-      if (st == TaskStatus.running || st == TaskStatus.enqueued) unawaited(_launch(r));
+      if (st == TaskStatus.running || st == TaskStatus.enqueued) {
+        if (_netAllowed) {
+          unawaited(_launch(r));
+        } else {
+          r.waitingWifi = true;
+        }
+      }
     }
   }
 
@@ -207,6 +282,7 @@ class DownloadManager extends ChangeNotifier {
       group: _group,
       updates: Updates.statusAndProgress,
       allowPause: true,
+      requiresWiFi: wifiOnly,
       retries: 3,
       displayName: title,
     );
@@ -245,8 +321,14 @@ class DownloadManager extends ChangeNotifier {
     );
     _records[id] = r;
     _persist(r);
-    notifyListeners();
-    await _launch(r);
+    await _askNotificationPermission();
+    if (_netAllowed) {
+      notifyListeners();
+      await _launch(r);
+    } else {
+      r.waitingWifi = true; // يبدأ تلقائياً لما يتصل بالواي فاي
+      notifyListeners();
+    }
     _saveSubtitle(r);
   }
 
@@ -279,39 +361,76 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _tick() {
-    var active = false;
     var changed = false;
+    var n = 0; // تورنتات شغالة
+    var measured = 0;
+    var sumP = 0.0;
+    var sumSpeed = 0.0;
+    final now = DateTime.now();
     for (final r in _records.values.where((r) => r.isTorrent).toList()) {
       final tid = _tids[r.id];
-      if (tid == null || r.taskStatus == TaskStatus.paused) continue;
-      active = true;
+      if (tid == null || r.waitingWifi || r.taskStatus == TaskStatus.paused) continue;
+      n++;
       final s = TorrentDownloader.snap(tid);
       if (s == null) continue;
+      if (r.peers != s.peers) {
+        r.peers = s.peers;
+        changed = true;
+      }
       if (!s.hasMetadata) {
         final t = _launchedAt[r.id];
-        if (t != null && DateTime.now().difference(t) > const Duration(minutes: 5)) {
+        if (t != null && now.difference(t) > const Duration(minutes: 5)) {
           _fail(r); // ما لكينا مصادر
+          n--;
           changed = true;
         }
         continue;
       }
       if (!_selected.contains(r.id)) {
+        int? size;
         try {
-          TorrentDownloader.selectFile(tid, r.fileIdx);
+          size = TorrentDownloader.selectFile(tid, r.fileIdx);
         } catch (_) {}
+        if (size != null && size > 0) r.size = size;
         _selected.add(r.id);
         r.status = TaskStatus.running.index;
         _persist(r);
         changed = true;
       }
-      if ((s.progress - r.progress).abs() > 0.001) {
-        r.progress = s.progress;
-        changed = true;
+
+      // السرعة والوقت المتبقي (المعدل يُنعَّم حتى ما يقفز الرقم)
+      final prev = _last[r.id];
+      if (prev != null) {
+        final dt = now.difference(prev.t).inMilliseconds / 1000;
+        if (dt > 0) {
+          final inst = (s.progress - prev.p) / dt;
+          final old = _fracRate[r.id];
+          _fracRate[r.id] = old == null ? inst : old * 0.8 + inst * 0.2;
+        }
       }
+      _last[r.id] = (t: now, p: s.progress);
+      final fr = _fracRate[r.id] ?? 0.0;
+      final bps = s.rate ?? ((r.size != null && r.size! > 0) ? fr * r.size! : 0.0);
+      r.speed = bps < 0 ? 0 : bps;
+      r.etaSec = fr > 0 ? ((1 - s.progress) / fr).round() : null;
+      r.progress = s.progress;
+      changed = true;
+
+      measured++;
+      sumP += s.progress;
+      sumSpeed += r.speed;
       if (s.finished) _completeTorrent(r, tid);
     }
     if (changed) notifyListeners();
-    if (!active) {
+
+    if (n > 0) {
+      final text = measured == 0
+          ? 'جاري جلب معلومات التورنت...'
+          : 'تنزيل ${n > 1 ? '$n ملفات • ' : ''}${(sumP / measured * 100).round()}%'
+              '${sumSpeed > 0 ? ' • ${fmtSpeed(sumSpeed)}' : ''}';
+      DownloadForeground.update(text);
+    } else {
+      DownloadForeground.stop();
       _poll?.cancel();
       _poll = null;
     }
@@ -327,6 +446,8 @@ class DownloadManager extends ChangeNotifier {
       r.localPath = f.path;
       r.size = await f.length();
       r.progress = 1;
+      r.speed = 0;
+      r.etaSec = null;
       r.status = TaskStatus.complete.index;
     }
     _persist(r);
@@ -402,6 +523,9 @@ class DownloadManager extends ChangeNotifier {
     if (r.isTorrent) {
       final tid = _tids[r.id];
       if (tid != null) TorrentDownloader.pause(tid);
+      r.waitingWifi = false;
+      r.speed = 0;
+      r.etaSec = null;
       r.status = TaskStatus.paused.index;
       _persist(r);
       notifyListeners();
@@ -413,6 +537,9 @@ class DownloadManager extends ChangeNotifier {
 
   Future<void> resume(DownloadRecord r) async {
     if (r.isTorrent) {
+      r.waitingWifi = false;
+      _last.remove(r.id);
+      _fracRate.remove(r.id);
       final tid = _tids[r.id];
       if (tid != null) {
         TorrentDownloader.resume(tid);
@@ -435,6 +562,8 @@ class DownloadManager extends ChangeNotifier {
       if (tid != null) TorrentService.stop(tid);
       _selected.remove(r.id);
       _launchedAt.remove(r.id);
+      _last.remove(r.id);
+      _fracRate.remove(r.id);
       if (r.saveDir != null) {
         try {
           final d = Directory(r.saveDir!);

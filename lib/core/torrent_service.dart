@@ -98,7 +98,9 @@ class TorrentDownloadSnap {
   final double progress; // 0..1
   final int peers;
   final bool finished;
+  final double? rate; // بايت/ثانية إن وفّرتها المكتبة
   const TorrentDownloadSnap({
+    this.rate,
     required this.hasMetadata,
     required this.progress,
     required this.peers,
@@ -144,7 +146,19 @@ class TorrentDownloader {
     try {
       fin = fin || d.isFinished == true;
     } catch (_) {}
+    double? rate;
+    for (final read in <num? Function()>[
+      () => d.downloadRate as num?,
+      () => d.downloadSpeed as num?,
+      () => d.downRate as num?,
+    ]) {
+      try {
+        rate = read()?.toDouble();
+        if (rate != null) break;
+      } catch (_) {}
+    }
     return TorrentDownloadSnap(
+      rate: rate,
       hasMetadata: t.hasMetadata,
       progress: p.clamp(0.0, 1.0),
       peers: (t.numPeers as num?)?.toInt() ?? 0,
@@ -153,9 +167,10 @@ class TorrentDownloader {
   }
 
   /// ينزّل ملف الفيديو المطلوب فقط (مهم لحزم المواسم)، والباقي أولويته صفر
-  static void selectFile(int id, int? want) {
+  /// يرجع حجم الملف المختار (إن عرفته) بالبايت
+  static int? selectFile(int id, int? want) {
     final files = LibtorrentFlutter.instance.getFiles(id);
-    if (files.isEmpty) return;
+    if (files.isEmpty) return null;
     var idx = files.first.index;
     if (want != null && files.any((f) => f.index == want)) {
       idx = want;
@@ -172,11 +187,18 @@ class TorrentDownloader {
         }
       }
     }
+    int? chosen;
     for (final f in files) {
+      if (f.index == idx) {
+        try {
+          chosen = ((f as dynamic).size as num).toInt();
+        } catch (_) {}
+      }
       try {
         _e.setFilePriority(id, f.index, f.index == idx ? 4 : 0);
       } catch (_) {}
     }
+    return chosen;
   }
 
   static void pause(int id) {
