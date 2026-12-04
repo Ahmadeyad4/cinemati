@@ -53,9 +53,36 @@ jobs:
           }
           EOF
 
+      # R8 كان يحذف كلاس WorkDatabase اللي يحتاجه background_downloader فيسكّر التطبيق عند الفتح
+      - name: R8 keep rules
+        run: |
+          cat > android/app/proguard-rules.pro <<'PROG'
+          -keep class androidx.work.** { *; }
+          -keep class androidx.room.** { *; }
+          -keep class * extends androidx.room.RoomDatabase { *; }
+          -keep class androidx.work.impl.WorkDatabase_Impl { *; }
+          -keep class androidx.startup.** { *; }
+          -keep class com.bbflight.background_downloader.** { *; }
+          -keep class com.alexmercerind.** { *; }
+          -dontwarn **
+          PROG
+          f=android/app/build.gradle.kts
+          if [ -f "$f" ] && ! grep -q 'proguard-rules.pro' "$f"; then
+            sed -i '/^[[:space:]]*release[[:space:]]*{/a\            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")' "$f"
+          fi
+          echo "----- build.gradle.kts -----"
+          cat "$f"
+
       - run: flutter pub get
 
-      - run: flutter build apk --release --no-shrink --target-platform android-arm64 --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }}
+      - name: Build APK (يعيد تلقائياً لو Maven حظر الطلبات)
+        run: |
+          for i in 1 2 3 4; do
+            flutter build apk --release --no-shrink --target-platform android-arm64 --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} && exit 0
+            echo "محاولة $i فشلت، ننتظر دقيقة ونعيد..."
+            sleep 60
+          done
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
