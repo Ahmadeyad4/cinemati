@@ -3,6 +3,7 @@ import '../core/addon.dart';
 import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/download_manager.dart';
+import '../core/torrent_service.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
 
@@ -87,6 +88,71 @@ class _StreamsScreenState extends State<StreamsScreen> {
     );
   }
 
+  /// تورنت: نجهز الرابط المحلي، نشغّل، وبعد الإغلاق ننظف الملفات المؤقتة
+  Future<void> _playTorrent(StreamItem s) async {
+    final status = ValueNotifier<String>('جاري التجهيز...');
+    var cancelled = false;
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(
+              child: ValueListenableBuilder<String>(
+                valueListenable: status,
+                builder: (_, v, __) => Text(v),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.pop(context);
+            },
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+
+    TorrentSession sess;
+    try {
+      sess = await TorrentService.prepare(
+        s,
+        onStatus: (m) => status.value = m,
+        isCancelled: () => cancelled,
+      );
+    } catch (e) {
+      if (cancelled || !mounted) return;
+      Navigator.pop(context); // يسكّر الحوار
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر تشغيل التورنت: $e')));
+      return;
+    }
+    if (cancelled || !mounted) {
+      TorrentService.stop(sess.torrentId);
+      return;
+    }
+    Navigator.pop(context); // يسكّر الحوار
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlayerScreen(
+          url: sess.url,
+          title: widget.title,
+          videoId: widget.videoId,
+          type: widget.type,
+          poster: widget.poster,
+        ),
+      ),
+    );
+    TorrentService.stop(sess.torrentId);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -120,10 +186,10 @@ class _StreamsScreenState extends State<StreamsScreen> {
                 else
                   for (final st in g.streams)
                     ListTile(
-                      enabled: st.isDirect,
+                      enabled: st.isDirect || st.isTorrent,
                       leading: Icon(st.isDirect
                           ? Icons.play_circle_outline
-                          : (st.infoHash != null ? Icons.lock_outline : Icons.open_in_new)),
+                          : (st.isTorrent ? Icons.cloud_download_outlined : Icons.open_in_new)),
                       title: Text((st.name ?? 'مصدر').replaceAll('\n', ' ')),
                       subtitle: st.title != null ? Text(st.title!, maxLines: 3, overflow: TextOverflow.ellipsis) : null,
                       trailing: st.isDirect && DownloadManager.canDownload(st.url!)
@@ -133,7 +199,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
                               onPressed: () => _download(st),
                             )
                           : null,
-                      onTap: st.isDirect ? () => _play(st) : null,
+                      onTap: st.isDirect ? () => _play(st) : (st.isTorrent ? () => _playTorrent(st) : null),
                     ),
               ],
             ],

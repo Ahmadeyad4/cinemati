@@ -313,7 +313,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ProgressStore.clear(widget.videoId); // خلّص المشاهدة
     } else {
       ProgressStore.save(widget.videoId, p.inMilliseconds);
-      if (p.inSeconds > 10) {
+      // روابط التورنت المحلية تموت بعد إغلاق المشغّل، فما نحفظها بالمتابعة
+      if (p.inSeconds > 10 && !widget.url.startsWith('http://127.0.0.1')) {
         ProgressStore.saveWatching(
           videoId: widget.videoId,
           title: widget.title,
