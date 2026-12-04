@@ -87,13 +87,15 @@ jobs:
           for i in 1 2 3 4; do
             if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} 2>&1 | tee build.log; then exit 0; fi
             # نعيد المحاولة فقط لو الخطأ من الشبكة (حظر Maven 429 أو فشل تحميل)
-            if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end" build.log; then
+            if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end|Error reading Zip content|SeekableByteChannel|sdkmanager" build.log; then
               echo "خطأ بالكود وليس بالشبكة، ما نعيد المحاولة"
               echo "===== الأخطاء الفعلية ====="
               grep -nE "What went wrong|error:|CMake Error|FAILED:|ninja: build stopped" -A8 build.log | head -80
               exit 1
             fi
             echo "محاولة $i فشلت بسبب الشبكة، ننتظر دقيقة ونعيد..."
+            # نحذف NDK الناقص حتى يُعاد تنزيله من الصفر
+            sudo rm -rf /usr/local/lib/android/sdk/ndk/28.2.13676358
             sleep 60
           done
           exit 1
