@@ -55,9 +55,9 @@ jobs:
 
       - run: flutter pub get
 
-      - run: flutter build apk --release --split-per-abi --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }}
+      - run: flutter build apk --release --no-shrink --target-platform android-arm64 --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }}
 
       - uses: actions/upload-artifact@v4
         with:
           name: cinemati-apk
-          path: build/app/outputs/flutter-apk/*-release.apk
+          path: build/app/outputs/flutter-apk/app-release.apk
