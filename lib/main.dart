@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
+import 'core/addon.dart';
 import 'core/addon_store.dart';
 import 'core/download_manager.dart';
 import 'core/progress_store.dart';
@@ -33,13 +36,66 @@ Future<void> main() async {
   runApp(const CinematiApp());
 }
 
-class CinematiApp extends StatelessWidget {
+class CinematiApp extends StatefulWidget {
   const CinematiApp({super.key});
+
+  @override
+  State<CinematiApp> createState() => _CinematiAppState();
+}
+
+class _CinematiAppState extends State<CinematiApp> {
+  final _navKey = GlobalKey<NavigatorState>();
+  final _msgKey = GlobalKey<ScaffoldMessengerState>();
+  StreamSubscription<Uri>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    // يستقبل روابط stremio:// (وأيضاً الرابط الذي فتح التطبيق من البداية)
+    _sub = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _onLink(Uri uri) async {
+    final raw = uri.toString();
+    if (uri.scheme != 'stremio' && !raw.endsWith('manifest.json')) return;
+    try {
+      final m = await AddonClient.fetchManifest(raw);
+      final ctx = _navKey.currentContext;
+      if (ctx == null) return;
+      final ok = await showDialog<bool>(
+        context: ctx,
+        builder: (c) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: Text('تثبيت ${m.name}؟'),
+            content: Text(m.description ?? m.manifestUrl, maxLines: 6, overflow: TextOverflow.ellipsis),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('تثبيت')),
+            ],
+          ),
+        ),
+      );
+      if (ok != true) return;
+      await AddonStore.add(AddonClient.normalize(raw));
+      _msgKey.currentState?.showSnackBar(SnackBar(content: Text('تمت إضافة ${m.name}')));
+    } catch (e) {
+      _msgKey.currentState?.showSnackBar(SnackBar(content: Text('تعذّر تثبيت الإضافة: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'سينماتي',
+      navigatorKey: _navKey,
+      scaffoldMessengerKey: _msgKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: const Color(0xFF0B0B10),
