@@ -43,6 +43,12 @@ class AddonDirectory {
       url: 'https://opensubtitles-v3.strem.io/manifest.json',
       tags: ['subtitles'],
     ),
+    DirectoryEntry(
+      name: 'Public Domain Movies',
+      description: 'إضافة رسمية من ستريميو: أفلام الملك العام عن طريق التورنت. مناسبة لتجربة التورنت.',
+      url: 'https://caching.stremio.net/publicdomainmovies.now.sh/manifest.json',
+      tags: ['streams'],
+    ),
   ];
 
   static Future<List<DirectoryEntry>> load() async {
