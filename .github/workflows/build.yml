@@ -75,18 +75,17 @@ jobs:
 
       - run: flutter pub get
 
-      - name: Check libtorrent prebuilt assets
+      - name: Inspect libtorrent_flutter bundled binaries
         run: |
-          for a in arm64-v8a armeabi-v7a x86_64; do
-            curl -sIL -o /dev/null -w "$a -> HTTP %{http_code}\n" \
-              "https://github.com/ayman708-UX/libtorrent_flutter/releases/download/v2.0.0/android-native-lib-$a.zip"
-          done
+          d=$(ls -d ~/.pub-cache/hosted/pub.dev/libtorrent_flutter-* | head -1)
+          echo "package: $d"
+          find "$d" \( -name "*.so" -o -name "*.a" \) | grep -i android || echo "!! لا توجد مكتبات أندرويد جاهزة داخل الحزمة"
 
       - name: Build APK (يعيد تلقائياً لو Maven حظر الطلبات)
         run: |
           set -o pipefail
           for i in 1 2 3 4; do
-            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} 2>&1 | tee build.log; then exit 0; fi
+            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} 2>&1 | tee build.log; then exit 0; fi
             # نعيد المحاولة فقط لو الخطأ من الشبكة (حظر Maven 429 أو فشل تحميل)
             if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end" build.log; then
               echo "خطأ بالكود وليس بالشبكة، ما نعيد المحاولة"
