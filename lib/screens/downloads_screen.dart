@@ -31,7 +31,7 @@ class DownloadsScreen extends StatelessWidget {
         return 'جاري التنزيل ${(r.progress * 100).round()}%';
       case TaskStatus.complete:
         final mb = r.size != null && r.size! > 0 ? ' • ${(r.size! / 1048576).round()} MB' : '';
-        return 'مكتمل$mb${r.subFilename != null ? ' • مع ترجمة' : ''}';
+        return 'مكتمل$mb${r.subFilename != null ? (r.subFilename2 != null ? ' • مع ترجمتين' : ' • مع ترجمة') : ''}';
       case TaskStatus.paused:
         return 'متوقف ${(r.progress * 100).round()}%';
       case TaskStatus.waitingToRetry:
@@ -49,6 +49,7 @@ class DownloadsScreen extends StatelessWidget {
     final dm = DownloadManager.instance;
     final path = await dm.videoPath(r);
     final sub = await dm.subtitlePath(r);
+    final sub2 = await dm.subtitlePath2(r);
     if (!context.mounted) return;
     Navigator.push(
       context,
@@ -59,6 +60,7 @@ class DownloadsScreen extends StatelessWidget {
           videoId: r.videoId,
           type: r.type,
           subtitlePath: sub,
+          subtitlePath2: sub2,
         ),
       ),
     );
@@ -114,6 +116,7 @@ class DownloadsScreen extends StatelessWidget {
       return;
     }
     final sub = await dm.subtitlePath(r);
+    final sub2 = await dm.subtitlePath2(r);
     if (!context.mounted) {
       dm.endWatch(r, sess.streamId);
       return;
@@ -127,6 +130,7 @@ class DownloadsScreen extends StatelessWidget {
           videoId: r.videoId,
           type: r.type,
           subtitlePath: sub,
+          subtitlePath2: sub2,
         ),
       ),
     );

@@ -20,6 +20,7 @@ class PlayerScreen extends StatefulWidget {
   final String videoId;
   final String type; // movie | series
   final String? subtitlePath; // ترجمة محفوظة للتشغيل بدون إنترنت
+  final String? subtitlePath2; // الترجمة الثانية المحفوظة
   final String? poster; // لصف متابعة المشاهدة
   const PlayerScreen({
     super.key,
@@ -28,6 +29,7 @@ class PlayerScreen extends StatefulWidget {
     required this.videoId,
     required this.type,
     this.subtitlePath,
+    this.subtitlePath2,
     this.poster,
   });
 
@@ -57,6 +59,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   List<String> _primaryLines = []; // الترجمة الأساسية (من mpv)
   List<SubtitleCue> _cues2 = []; // الترجمة الثانية (نقراها احنا)
   String? _label2;
+  bool _userClear2 = false; // المستخدم شال الترجمة الثانية بنفسه
   bool _loading2 = false;
   double _delay2 = 0;
   bool _autoSubDone = false; // اخترنا ترجمة تلقائياً (أو ما نحتاج)
@@ -83,6 +86,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _player.open(Media(widget.url));
     _loadExternalSubs();
+    if (widget.subtitlePath2 != null) _autoSecondary(); // المحفوظة: بدون انتظار الإضافات
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
     _scheduleHide();
   }
@@ -119,6 +123,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
     await Future.delayed(const Duration(seconds: 2)); // نعطي المدمجة فرصة تنقرأ أول
     _autoSelectSubtitle(finalTry: true);
+    _autoSecondary();
+  }
+
+  /// يفعّل الترجمة الثانية تلقائياً: المحفوظة مع الفيلم، أو حسب لغتها المفضلة
+  Future<void> _autoSecondary() async {
+    if (_cues2.isNotEmpty || _userClear2 || _loading2) return;
+    final saved = widget.subtitlePath2;
+    if (saved != null) {
+      await _setSecondary(path: saved, label: 'الترجمة الثانية', remember: false);
+      return;
+    }
+    final pref2 = SettingsStore.subtitleLang2;
+    if (pref2 == 'off') return;
+    final cand = SubtitlePick.forLang(_extSubs, pref2);
+    if (cand.isEmpty) return;
+    await _setSecondary(url: cand.first.url, label: cand.first.label, lang: cand.first.lang);
   }
 
   String _trackName(SubtitleTrack t) {
@@ -224,7 +244,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(t)));
   }
 
-  Future<void> _setSecondary({String? url, String? path, required String label}) async {
+  Future<void> _setSecondary({String? url, String? path, required String label, String? lang, bool remember = true}) async {
     _set(() => _loading2 = true);
     try {
       final cues = await SubtitleLoader.load(url: url, path: path);
@@ -232,17 +252,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _set(() {
         _cues2 = cues;
         _label2 = label;
+        _userClear2 = false;
       });
+      final l = SubtitlePick.normLang(lang);
+      if (remember && l.isNotEmpty) SettingsStore.setSubtitleLang2(l);
     } catch (_) {
       _snack('تعذر قراءة الترجمة الثانية (المدعوم srt و vtt)');
     }
     _set(() => _loading2 = false);
   }
 
-  void _clearSecondary() => _set(() {
-        _cues2 = [];
-        _label2 = null;
-      });
+  void _clearSecondary() {
+    _userClear2 = true;
+    SettingsStore.setSubtitleLang2('off');
+    _set(() {
+      _cues2 = [];
+      _label2 = null;
+    });
+  }
 
   Future<void> _pickSecondaryFile() async {
     final res = await FilePicker.platform.pickFiles(
@@ -289,7 +316,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     title: Text(names[list[i].url] ?? list[i].label),
                     onTap: () {
                       Navigator.pop(ctx);
-                      _setSecondary(url: list[i].url, label: list[i].label);
+                      _setSecondary(url: list[i].url, label: list[i].label, lang: list[i].lang);
                     },
                   ),
               ListTile(
