@@ -11,7 +11,7 @@ import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
 import 'core/updater.dart';
 import 'widgets/update_dialog.dart';
-import 'screens/home_screen.dart';
+import 'screens/shell.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -121,7 +121,7 @@ class _CinematiAppState extends State<CinematiApp> {
         scaffoldBackgroundColor: const Color(0xFF0B0B10),
       ),
       builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: const HomeScreen(),
+      home: const AppShell(),
     );
   }
 }
