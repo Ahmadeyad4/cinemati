@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../screens/details_screen.dart';
 import 'focus_card.dart';
+import 'shimmer.dart';
 
 class PosterRow extends StatelessWidget {
   final String title;
@@ -16,7 +17,7 @@ class PosterRow extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-          child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+          child: Text(title, style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
         ),
         SizedBox(
           height: 250,
@@ -24,7 +25,7 @@ class PosterRow extends StatelessWidget {
             future: future,
             builder: (context, s) {
               if (s.connectionState != ConnectionState.done) {
-                return const Center(child: CircularProgressIndicator());
+                return const PosterSkeletonRow();
               }
               if (s.hasError) {
                 return Padding(
