@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
+import '../core/auto_scan.dart';
 import '../core/subtitle_cues.dart';
 import '../core/subtitle_pick.dart';
 
@@ -52,6 +53,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _buffering = true;
   bool _resumed = false;
   late List<SkipRange> _skips = SkipStore.read(widget.videoId);
+  final ValueNotifier<double?> _scanProg = ValueNotifier(null); // null = ما يفحص
   Duration? _markStart; // بداية مشهد يدوي قيد التحديد
   DateTime _lastSkip = DateTime.fromMillisecondsSinceEpoch(0);
   int _fitMode = SettingsStore.videoFit; // 0 contain | 1 cover | 2 fill
@@ -744,6 +746,28 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await SkipStore.save(widget.videoId, _skips);
   }
 
+  /// فحص تلقائي: نستبدل المشاهد التلقائية القديمة بالجديدة ونبقي اليدوية والمستوردة
+  Future<void> _autoScan() async {
+    if (AutoScan.running) return;
+    _player.pause();
+    _scanProg.value = 0;
+    _toast('بدأ الفحص — قد ياخذ عدة دقائق');
+    try {
+      final found = await AutoScan.run(
+        url: widget.url,
+        onProgress: (p) => _scanProg.value = p,
+      );
+      if (!mounted) return;
+      _skips = [..._skips.where((r) => r.severity != 'auto'), ...found];
+      await _saveSkips();
+      _toast(found.isEmpty ? 'انتهى الفحص: ما لقيت مشاهد' : 'انتهى الفحص: ${found.length} مشهد');
+    } catch (e) {
+      _toast('تعذر الفحص: $e');
+    } finally {
+      _scanProg.value = null;
+    }
+  }
+
   Future<void> _importMcf() async {
     final res = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
     final f = res?.files.single;
@@ -820,6 +844,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         setD(() {});
                       },
                     ),
+                    ValueListenableBuilder<double?>(
+                      valueListenable: _scanProg,
+                      builder: (_, p, __) => p == null
+                          ? ListTile(
+                              leading: const Icon(Icons.auto_awesome),
+                              title: const Text('فحص تلقائي بالذكاء الاصطناعي'),
+                              subtitle: const Text('يكشف الجنس والعري فقط • أفضل بعد التنزيل'),
+                              onTap: _autoScan,
+                            )
+                          : ListTile(
+                              leading: const Icon(Icons.auto_awesome),
+                              title: Text('جاري الفحص ${(p * 100).round()}%'),
+                              subtitle: LinearProgressIndicator(value: p),
+                              trailing: IconButton(
+                                icon: const Icon(Icons.close),
+                                onPressed: AutoScan.cancel,
+                              ),
+                            ),
+                    ),
                     ListTile(
                       leading: const Icon(Icons.file_open),
                       title: const Text('استيراد ملف مشاهد (.mcf)'),
@@ -832,7 +875,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ..._skips.map((r) => ListTile(
                           dense: true,
                           title: Text('${_mmss(r.startMs)}  →  ${_mmss(r.endMs)}'),
-                          subtitle: Text(r.category == 'manual' ? 'يدوي' : (skipCategoryNames[r.category] ?? r.category)),
+                          subtitle: Text(r.severity == 'auto' ? 'تلقائي' : r.category == 'manual' ? 'يدوي' : (skipCategoryNames[r.category] ?? r.category)),
                           trailing: IconButton(
                             icon: const Icon(Icons.delete_outline),
                             onPressed: () async {
@@ -927,6 +970,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
+    AutoScan.cancel();
     for (final s in _subs) {
       s.cancel();
     }
