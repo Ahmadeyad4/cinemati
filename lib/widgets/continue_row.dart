@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../core/progress_store.dart';
 import '../screens/player_screen.dart';
 import 'focus_card.dart';
+import 'torrent_launch.dart';
 
 /// صف "متابعة المشاهدة" بأول الرئيسية. يتحدث لحاله لما يتغير الحفظ.
 class ContinueRow extends StatelessWidget {
@@ -58,7 +59,18 @@ class _ContinueCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FocusCard(
-      onTap: () => Navigator.push(
+      onTap: () => entry.isTorrent
+          ? openTorrentPlayer(
+              context,
+              magnet: entry.url,
+              fileIdx: entry.fileIdx,
+              title: entry.title,
+              videoId: entry.videoId,
+              type: entry.type,
+              poster: entry.poster,
+              startMs: entry.posMs,
+            )
+          : Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => PlayerScreen(
