@@ -7,6 +7,7 @@ import 'core/addon_store.dart';
 import 'core/download_manager.dart';
 import 'core/progress_store.dart';
 import 'core/skip_store.dart';
+import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
 import 'core/updater.dart';
 import 'widgets/update_dialog.dart';
@@ -19,6 +20,7 @@ Future<void> main() async {
     await AddonStore.init(); // يهيّئ Hive
     await ProgressStore.init();
     await SkipStore.init();
+    await WatchlistStore.init();
     await SettingsStore.init();
     await DownloadManager.instance.init();
   } catch (e, st) {
