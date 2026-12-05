@@ -49,6 +49,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _playing = true;
   bool _buffering = true;
   bool _resumed = false;
+  int _fitMode = SettingsStore.videoFit; // 0 contain | 1 cover | 2 fill
+  static const _fits = [BoxFit.contain, BoxFit.cover, BoxFit.fill];
+  static const _fitNames = ['حجم أصلي', 'ملء الشاشة', 'تمديد'];
+  Duration? _resumeTarget; // موضع المتابعة المنتظر؛ ما نحفظ شي قبل ما يوصله المشغّل
+  int _resumeTries = 0;
+  DateTime _lastResumeTry = DateTime.fromMillisecondsSinceEpoch(0);
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
   String? _error;
@@ -77,7 +83,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.addAll([
       _player.stream.playing.listen((v) => _set(() => _playing = v)),
       _player.stream.buffering.listen((v) => _set(() => _buffering = v)),
-      _player.stream.position.listen((v) => _set(() => _pos = v)),
+      _player.stream.position.listen((v) {
+        _set(() => _pos = v);
+        _checkResume(v);
+      }),
       _player.stream.duration.listen(_onDuration),
       _player.stream.error.listen((e) => _set(() => _error = e)),
       _player.stream.subtitle.listen((v) => _set(() => _primaryLines = v)),
@@ -414,12 +423,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _set(() => _activeSubLabel = 'عربي (محفوظة)');
       }
       final saved = ProgressStore.read(widget.videoId);
-      if (saved != null && saved > 10000) _player.seek(Duration(milliseconds: saved));
+      if (saved != null && saved > 10000) {
+        _resumeTarget = Duration(milliseconds: saved);
+        _lastResumeTry = DateTime.now();
+        _player.seek(_resumeTarget!);
+      }
     }
+  }
+
+  /// الـ seek الأول أحياناً يضيع (الملف ما جهز بعد). نعيده كل ثانيتين لين يوصل الموضع المحفوظ.
+  void _checkResume(Duration pos) {
+    final t = _resumeTarget;
+    if (t == null) return;
+    if (pos >= t - const Duration(seconds: 5)) {
+      _resumeTarget = null; // وصلنا
+      return;
+    }
+    final now = DateTime.now();
+    if (now.difference(_lastResumeTry) < const Duration(seconds: 2)) return;
+    if (++_resumeTries > 10) {
+      _resumeTarget = null; // استسلمنا؛ نرجع نحفظ عادي
+      return;
+    }
+    _lastResumeTry = now;
+    _player.seek(t);
   }
 
   void _save() {
     if (_dur.inSeconds < 60) return;
+    if (_resumeTarget != null) return; // لا نكتب فوق الموضع القديم قبل ما نكمل منه
     final p = _player.state.position;
     if (p.inMilliseconds > _dur.inMilliseconds * 0.95) {
       ProgressStore.clear(widget.videoId); // خلّص المشاهدة
@@ -682,6 +714,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
+  void _cycleFit() {
+    final next = (_fitMode + 1) % _fits.length;
+    SettingsStore.setVideoFit(next);
+    _set(() => _fitMode = next);
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text('عرض الشاشة: ${_fitNames[next]}'), duration: const Duration(seconds: 1)));
+    _showControls();
+  }
+
   Widget _overlay() {
     final maxMs = _dur.inMilliseconds > 0 ? _dur.inMilliseconds.toDouble() : 1.0;
     final value = _pos.inMilliseconds.clamp(0, maxMs.toInt()).toDouble();
@@ -702,6 +745,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
             Expanded(
               child: Text(widget.title,
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18)),
+            ),
+            IconButton(
+              tooltip: 'عرض الشاشة: ${_fitNames[_fitMode]}',
+              icon: Icon(_fitMode == 0 ? Icons.fit_screen : (_fitMode == 1 ? Icons.crop_free : Icons.aspect_ratio)),
+              onPressed: _cycleFit,
             ),
             IconButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _showTracks),
           ]),
@@ -767,6 +815,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   textDirection: TextDirection.rtl,
                   child: Video(
                     controller: _video,
+                    fit: _fits[_fitMode],
                     controls: NoVideoControls,
                     subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
                   ),
