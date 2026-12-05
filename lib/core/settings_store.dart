@@ -23,6 +23,12 @@ class SettingsStore {
   static bool get sequentialDownload => _box.get('sequential', defaultValue: false) as bool;
   static Future<void> setSequentialDownload(bool v) => _box.put('sequential', v);
 
+  /// تحديث التطبيق
+  static String get skippedVersion => _box.get('skipVersion', defaultValue: '') as String;
+  static Future<void> setSkippedVersion(String v) => _box.put('skipVersion', v);
+  static int get lastUpdateCheck => (_box.get('lastUpdateCheck', defaultValue: 0) as num).toInt();
+  static Future<void> setLastUpdateCheck(int v) => _box.put('lastUpdateCheck', v);
+
   /// تنبيه التورنت (يظهر مرة وحدة)
   static bool get torrentNoticeSeen => _box.get('torrentNotice', defaultValue: false) as bool;
   static Future<void> setTorrentNoticeSeen() => _box.put('torrentNotice', true);

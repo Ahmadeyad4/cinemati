@@ -733,36 +733,47 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> remove(DownloadRecord r) async {
-    if (r.isTorrent) {
-      final tid = _tids.remove(r.id);
-      final shared = _sharedDir(r);
-      _releaseEngine(r, tid);
-      _selected.remove(r.id);
-      _selectedAt.remove(r.id);
-      _watching.remove(r.id);
-      _launchedAt.remove(r.id);
-      _last.remove(r.id);
-      _fracRate.remove(r.id);
-      if (r.saveDir != null && !shared) {
-        try {
+    try {
+      if (r.isTorrent) {
+        final tid = _tids.remove(r.id);
+        final shared = _sharedDir(r);
+        _releaseEngine(r, tid);
+        _selected.remove(r.id);
+        _selectedAt.remove(r.id);
+        _watching.remove(r.id);
+        _launchedAt.remove(r.id);
+        _last.remove(r.id);
+        _fracRate.remove(r.id);
+        if (r.saveDir != null && !shared) {
           final d = Directory(r.saveDir!);
           if (await d.exists()) await d.delete(recursive: true);
-        } catch (_) {}
+        }
       }
-    }
+    } catch (_) {}
     try {
       await FileDownloader().cancelTaskWithId(r.id);
     } catch (_) {}
-    final paths = <String>[await videoPath(r)];
-    if (r.subFilename != null) paths.add(await _pathTask(r.subFilename!).filePath());
+    // ملاحظة: التورنت الجاري ما عنده filename بعد، فلازم ما نبني مساره (كان هذا سبب إن الحذف يفشل)
+    final paths = <String>[];
+    try {
+      if (r.localPath != null) {
+        paths.add(r.localPath!);
+      } else if (r.filename.isNotEmpty) {
+        paths.add(await _pathTask(r.filename).filePath());
+      }
+      if (r.subFilename != null) paths.add(await _pathTask(r.subFilename!).filePath());
+    } catch (_) {}
     for (final p in paths) {
       try {
         final f = File(p);
         if (await f.exists()) await f.delete();
       } catch (_) {}
     }
+    // السجل يتشال دايماً حتى لو شي من اللي فوق فشل
     _records.remove(r.id);
-    await _box.delete(r.id);
+    try {
+      await _box.delete(r.id);
+    } catch (_) {}
     notifyListeners();
     _pump();
   }
