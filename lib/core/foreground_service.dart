@@ -7,6 +7,7 @@ class DownloadForeground {
   static bool _inited = false;
   static bool _running = false;
   static bool _starting = false;
+  static bool scanning = false; // فحص المشاهد شغال: لا توقف الخدمة حتى لو خلصت التنزيلات
 
   static void _init() {
     if (_inited) return;
@@ -53,8 +54,23 @@ class DownloadForeground {
     }
   }
 
+  /// فحص المشاهد بالخلفية: نبقي الخدمة شغالة حتى لا يجمّد أندرويد التطبيق
+  static Future<void> startScan(String text) async {
+    scanning = true;
+    await update(text);
+  }
+
+  static Future<void> updateScan(String text) async {
+    if (scanning) await update(text);
+  }
+
+  static Future<void> endScan() async {
+    scanning = false;
+    await stop(); // لو كو تنزيلات شغالة، دورة التنزيل ترجّع الخدمة بعد ثواني
+  }
+
   static Future<void> stop() async {
-    if (!Platform.isAndroid || !_running) return;
+    if (!Platform.isAndroid || !_running || scanning) return;
     _running = false;
     try {
       await FlutterForegroundTask.stopService();

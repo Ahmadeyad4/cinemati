@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'auto_scan.dart';
+import 'foreground_service.dart';
 import 'settings_store.dart';
 import 'skip_store.dart';
 
@@ -32,7 +33,18 @@ class ScanQueue {
         final job = _q.removeAt(0);
         if (!await File(job.path).exists()) continue;
         try {
-          final found = await AutoScan.run(url: job.path);
+          var lastPct = -1;
+          await DownloadForeground.startScan('جاري فحص مشاهد الفيلم...');
+          final found = await AutoScan.run(
+            url: job.path,
+            onProgress: (p) {
+              final pct = (p * 100).round();
+              if (pct != lastPct && pct % 5 == 0) {
+                lastPct = pct;
+                DownloadForeground.updateScan('فحص المشاهد $pct%');
+              }
+            },
+          );
           if (AutoScan.lastCancelled) continue; // انلغى: ما نحفظ نتيجة ناقصة
           final all = SkipStore.read(job.videoId).where((r) => r.severity != 'auto').toList()
             ..addAll(found);
@@ -44,6 +56,7 @@ class ScanQueue {
       }
     } finally {
       _busy = false;
+      await DownloadForeground.endScan();
     }
   }
 }
