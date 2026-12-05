@@ -10,6 +10,7 @@ class WatchEntry {
   final int posMs;
   final int durMs;
   final int updated;
+  final int? fileIdx; // تورنت: رقم الملف داخل التورنت (url = magnet)
   const WatchEntry({
     required this.videoId,
     required this.title,
@@ -19,7 +20,10 @@ class WatchEntry {
     required this.durMs,
     required this.updated,
     this.poster,
+    this.fileIdx,
   });
+
+  bool get isTorrent => url.startsWith('magnet:');
 
   double get fraction => durMs <= 0 ? 0 : (posMs / durMs).clamp(0.0, 1.0);
 
@@ -32,6 +36,7 @@ class WatchEntry {
         posMs: (m['posMs'] as num?)?.toInt() ?? 0,
         durMs: (m['durMs'] as num?)?.toInt() ?? 0,
         updated: (m['updated'] as num?)?.toInt() ?? 0,
+        fileIdx: (m['fileIdx'] as num?)?.toInt(),
       );
 }
 
@@ -69,6 +74,7 @@ class ProgressStore {
     String? poster,
     required int posMs,
     required int durMs,
+    int? fileIdx,
   }) =>
       _watching.put(_baseId(videoId), {
         'videoId': videoId,
@@ -78,6 +84,7 @@ class ProgressStore {
         'poster': poster,
         'posMs': posMs,
         'durMs': durMs,
+        'fileIdx': fileIdx,
         'updated': DateTime.now().millisecondsSinceEpoch,
       });
 

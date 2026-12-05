@@ -65,10 +65,21 @@ class TorrentService {
     void Function(String msg)? onStatus,
     bool Function()? isCancelled,
     Duration timeout = const Duration(seconds: 120),
+  }) =>
+      prepareMagnet(magnetOf(s),
+          fileIdx: s.fileIdx, onStatus: onStatus, isCancelled: isCancelled, timeout: timeout);
+
+  /// نفس prepare لكن من رابط magnet جاهز (للمتابعة من القائمة المحفوظة)
+  static Future<TorrentSession> prepareMagnet(
+    String magnet, {
+    int? fileIdx,
+    void Function(String msg)? onStatus,
+    bool Function()? isCancelled,
+    Duration timeout = const Duration(seconds: 120),
   }) async {
     await _ensureInit();
     final engine = LibtorrentFlutter.instance;
-    final id = engine.addMagnet(magnetOf(s));
+    final id = engine.addMagnet(magnet);
     final deadline = DateTime.now().add(timeout);
 
     void check() {
@@ -90,7 +101,7 @@ class TorrentService {
 
       // 2) نختار الملف ونبدأ البث
       final files = engine.getFiles(id);
-      final want = s.fileIdx;
+      final want = fileIdx;
       final useIdx = want != null && files.any((f) => f.index == want);
       const cache = 500 * 1024 * 1024;
       final StreamInfo info = useIdx
