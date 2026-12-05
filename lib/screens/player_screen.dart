@@ -108,6 +108,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (saved != null && saved > 10000) {
       _resumeTarget = Duration(milliseconds: saved);
       start = _resumeTarget;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _toast('المتابعة من ${_fmt(_resumeTarget ?? Duration.zero)}');
+      });
     }
     _player.open(start == null ? Media(widget.url) : Media(widget.url, start: start));
     _loadExternalSubs();
