@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
+import '../core/updater.dart';
 import '../core/auto_scan.dart';
 import '../core/scan_queue.dart';
 import '../core/subtitle_cues.dart';
@@ -55,6 +56,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   final List<StreamSubscription> _subs = [];
   Timer? _hideTimer;
   Timer? _saveTimer;
+  Timer? _resumeTimer;
 
   bool _controls = true;
   bool _playing = true;
@@ -115,7 +117,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.buffering.listen((v) => _set(() => _buffering = v)),
       _player.stream.position.listen((v) {
         _set(() => _pos = v);
-        _checkResume(v);
         _checkSkip(v);
       }),
       _player.stream.duration.listen(_onDuration),
@@ -132,10 +133,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _resumeTarget = Duration(milliseconds: saved);
       start = _resumeTarget;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _toast('المتابعة من ${_fmt(_resumeTarget ?? Duration.zero)}');
+        if (mounted) _toast('المتابعة من ${_fmt(_resumeTarget ?? Duration.zero)} • v${Updater.appVersion}');
       });
     }
     _player.open(start == null ? Media(widget.url) : Media(widget.url, start: start));
+    if (start != null) _startResumeLoop(start);
     _loadExternalSubs();
     if (widget.subtitlePath2 != null) _autoSecondary(); // المحفوظة: بدون انتظار الإضافات
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
@@ -494,24 +496,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  /// الـ seek الأول أحياناً يضيع (الملف ما جهز بعد). نعيده كل ثانيتين لين يوصل الموضع المحفوظ.
-  void _checkResume(Duration pos) {
-    final t = _resumeTarget;
-    if (t == null) return;
-    if (pos >= t - const Duration(seconds: 5)) {
-      _resumeTarget = null; // وصلنا
-      return;
-    }
-    final now = DateTime.now();
-    if (now.difference(_lastResumeTry) < const Duration(seconds: 2)) return;
-    if (++_resumeTries > 30) {
-      // استسلمنا، لكن ما نكتب فوق الموضع القديم إلا لما نتجاوزه
-      _protectMs = t.inMilliseconds;
-      _resumeTarget = null;
-      return;
-    }
-    _lastResumeTry = now;
-    _player.seek(t);
+  /// حلقة مؤقت مستقلة (ما تعتمد على أحداث الموضع): كل ثانية نتأكد وصلنا للموضع المحفوظ،
+  /// وإذا لا نعيد القفز بطريقتين مختلفتين بالتناوب لين ينجح (أو نستسلم بعد ~40 ثانية).
+  void _startResumeLoop(Duration target) {
+    var tries = 0;
+    _resumeTimer?.cancel();
+    _resumeTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) {
+        t.cancel();
+        return;
+      }
+      final pos = _player.state.position;
+      if (pos >= target - const Duration(seconds: 5)) {
+        t.cancel();
+        _resumeTarget = null;
+        _toast('تم الانتقال إلى ${_fmt(pos)}');
+        return;
+      }
+      if (_player.state.duration == Duration.zero) return; // الملف لسه ما انفتح
+      if (++tries > 40) {
+        t.cancel();
+        _protectMs = target.inMilliseconds; // ما نكتب فوق الموضع القديم
+        _resumeTarget = null;
+        _toast('تعذر الانتقال لآخر موضع (${_fmt(target)})');
+        return;
+      }
+      if (tries.isOdd) {
+        _player.seek(target);
+      } else {
+        _setMpv('time-pos', (target.inMilliseconds / 1000).toStringAsFixed(1));
+      }
+    });
   }
 
   void _save() {
@@ -1102,6 +1117,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
+    _resumeTimer?.cancel();
     _noteTimer?.cancel();
     ScanQueue.playersOpen--;
     if (_scanStartedHere) AutoScan.cancel();
