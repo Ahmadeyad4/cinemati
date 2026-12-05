@@ -89,33 +89,54 @@ class Updater {
       final file = File('${dir.path}/cinemati-${u.version}.apk');
       if (await file.exists()) await file.delete();
 
-      final client = http.Client();
-      try {
-        final resp = await client
-            .send(http.Request('GET', Uri.parse(u.url)))
-            .timeout(const Duration(seconds: 30));
-        if (resp.statusCode != 200) return 'فشل التحميل (${resp.statusCode})';
-        final total = resp.contentLength ?? u.size ?? 0;
-        var got = 0, lastPct = -1;
-        final sink = file.openWrite();
+      // تحميل قابل للاستكمال: لو انقطع الاتصال نعيد ونكمل من نفس المكان (حتى 8 محاولات)
+      final total0 = u.size ?? 0;
+      var got = 0, lastPct = -1, attempt = 0;
+      Object? lastErr;
+      while (true) {
+        if (total0 > 0 && got >= total0) break;
+        if (++attempt > 8) return 'فشل التحميل بسبب الاتصال: $lastErr';
+        final client = http.Client();
         try {
-          await for (final chunk in resp.stream) {
-            sink.add(chunk);
-            got += chunk.length;
-            if (total > 0) {
-              final pct = (got * 100 ~/ total).clamp(0, 100);
-              if (pct != lastPct) {
-                lastPct = pct;
-                onProgress(pct / 100);
+          final req = http.Request('GET', Uri.parse(u.url));
+          if (got > 0) req.headers['Range'] = 'bytes=$got-';
+          final resp = await client.send(req).timeout(const Duration(seconds: 30));
+          if (resp.statusCode != 200 && resp.statusCode != 206) {
+            return 'فشل التحميل (${resp.statusCode})';
+          }
+          var mode = FileMode.append;
+          if (resp.statusCode == 200 && got > 0) {
+            // السيرفر تجاهل Range: نبدأ من الصفر
+            got = 0;
+            mode = FileMode.write;
+          }
+          final total = total0 > 0 ? total0 : (got + (resp.contentLength ?? 0));
+          final sink = file.openWrite(mode: mode);
+          try {
+            await for (final chunk in resp.stream.timeout(const Duration(seconds: 30))) {
+              sink.add(chunk);
+              got += chunk.length;
+              if (total > 0) {
+                final pct = (got * 100 ~/ total).clamp(0, 100);
+                if (pct != lastPct) {
+                  lastPct = pct;
+                  onProgress(pct / 100);
+                }
               }
             }
+          } finally {
+            await sink.close();
           }
+          if (total0 == 0) break; // ما نعرف الحجم: نعتبره اكتمل
+        } catch (e) {
+          lastErr = e;
+          await Future.delayed(const Duration(seconds: 2));
         } finally {
-          await sink.close();
+          client.close();
         }
-        if (total > 0 && got < total) return 'التحميل ما اكتمل، جرّب مرة ثانية';
-      } finally {
-        client.close();
+      }
+      if (total0 > 0 && await file.length() != total0) {
+        return 'التحميل ما اكتمل، جرّب مرة ثانية';
       }
 
       final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
