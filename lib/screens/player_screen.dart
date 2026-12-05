@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/settings_store.dart';
 import '../core/subtitle_cues.dart';
+import '../core/subtitle_pick.dart';
 
 /// المشغّل. الريموت:
 /// OK = تشغيل/إيقاف | يمين/يسار = ±10 ثواني | فوق = الصوت والترجمة | تحت = إظهار/إخفاء الأزرار
@@ -58,6 +59,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   String? _label2;
   bool _loading2 = false;
   double _delay2 = 0;
+  bool _autoSubDone = false; // اخترنا ترجمة تلقائياً (أو ما نحتاج)
+  bool _userPicked = false; // المستخدم اختار بنفسه: ما نغيّر
+  String? _activeSubLabel;
+  String? _activeExtUrl;
 
   @override
   void initState() {
@@ -73,6 +78,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.duration.listen(_onDuration),
       _player.stream.error.listen((e) => _set(() => _error = e)),
       _player.stream.subtitle.listen((v) => _set(() => _primaryLines = v)),
+      _player.stream.tracks.listen((_) => _autoSelectSubtitle()),
     ]);
 
     _player.open(Media(widget.url));
@@ -105,11 +111,87 @@ class _PlayerScreenState extends State<PlayerScreen> {
         all.addAll(await AddonClient.subtitles(m, widget.type, widget.videoId));
       } catch (_) {}
     }));
-    all.sort((a, b) => (a.isArabic ? 0 : 1).compareTo(b.isArabic ? 0 : 1));
+    // نشيل المكرر ونرتبها حسب اللغة (العربي أول)؛ العرض يقسّمها ويحدد العدد
+    final g = SubtitlePick.group(all, perLang: 12, otherMax: 40);
     _set(() {
-      _extSubs = all.take(40).toList();
+      _extSubs = [...g.arabic, ...g.english, ...g.other];
       _loadingSubs = false;
     });
+    await Future.delayed(const Duration(seconds: 2)); // نعطي المدمجة فرصة تنقرأ أول
+    _autoSelectSubtitle(finalTry: true);
+  }
+
+  String _trackName(SubtitleTrack t) {
+    if (t.id == 'no') return 'بدون';
+    if (t.id == 'auto') return 'تلقائي';
+    final n = SubtitlePick.normLang(t.language);
+    final lang = n == 'ara' ? 'عربي' : (n == 'eng' ? 'إنجليزي' : (t.language ?? ''));
+    final name = [lang, t.title].where((x) => x != null && x.isNotEmpty).join(' • ');
+    return name.isEmpty ? 'مسار ${t.id}' : name;
+  }
+
+  /// يختار الترجمة تلقائياً حسب اللغة المفضلة: المدمجة أول، وبعدها الخارجية
+  void _autoSelectSubtitle({bool finalTry = false}) {
+    if (_autoSubDone || _userPicked) return;
+    if (widget.subtitlePath != null) {
+      _autoSubDone = true; // الترجمة المحفوظة تنفعّل لحالها
+      return;
+    }
+    final pref = SettingsStore.subtitleLang;
+    if (pref == 'off') {
+      _autoSubDone = true;
+      return;
+    }
+    for (final t in _player.state.tracks.subtitle) {
+      if (t.id == 'auto' || t.id == 'no') continue;
+      if (SubtitlePick.matchesTrack(t.language, t.title, pref)) {
+        _autoSubDone = true;
+        _player.setSubtitleTrack(t);
+        final name = '${_trackName(t)} (مدمجة)';
+        _set(() => _activeSubLabel = name);
+        _snack('الترجمة: $name');
+        return;
+      }
+    }
+    if (!finalTry) return;
+    _autoSubDone = true;
+    final cand = SubtitlePick.forLang(_extSubs, pref);
+    if (cand.isNotEmpty) {
+      final x = cand.first;
+      _player.setSubtitleTrack(SubtitleTrack.uri(x.url, title: x.label, language: x.lang));
+      _set(() {
+        _activeExtUrl = x.url;
+        _activeSubLabel = x.label;
+      });
+      _snack('الترجمة: ${x.label}');
+    } else {
+      _snack('ما لقيت ترجمة ${SubtitlePick.langName(pref)}، اختر من القائمة');
+    }
+  }
+
+  Future<void> _useEmbedded(SubtitleTrack t) async {
+    await _player.setSubtitleTrack(t);
+    _userPicked = true;
+    _activeExtUrl = null;
+    final off = t.id == 'no';
+    _set(() => _activeSubLabel = off ? null : _trackName(t));
+    if (off) {
+      SettingsStore.setSubtitleLang('off');
+    } else {
+      final l = SubtitlePick.normLang(t.language);
+      if (l.isNotEmpty) SettingsStore.setSubtitleLang(l);
+    }
+  }
+
+  Future<void> _useExternal(SubtitleItem x) async {
+    await _player.setSubtitleTrack(SubtitleTrack.uri(x.url, title: x.label, language: x.lang));
+    _userPicked = true;
+    _set(() {
+      _activeExtUrl = x.url;
+      _activeSubLabel = x.label;
+    });
+    final l = SubtitlePick.normLang(x.lang);
+    if (l.isNotEmpty) SettingsStore.setSubtitleLang(l);
   }
 
   void _applyDelay(double v, void Function(VoidCallback) setD) {
@@ -131,6 +213,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final f = res?.files.single;
     if (f?.path == null) return;
     await _player.setSubtitleTrack(SubtitleTrack.uri(f!.path!, title: f.name));
+    _userPicked = true;
+    _set(() {
+      _activeExtUrl = null;
+      _activeSubLabel = f.name;
+    });
   }
 
   void _snack(String t) {
@@ -174,13 +261,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _showSecondary() async {
     // الإنجليزي أول لأن الغالب الأساسية تكون عربي
-    int rank(SubtitleItem x) {
-      final l = x.lang.toLowerCase();
-      if (l == 'eng' || l == 'en') return 0;
-      return x.isArabic ? 1 : 2;
-    }
-
-    final list = [..._extSubs]..sort((a, b) => rank(a).compareTo(rank(b)));
+    final g = SubtitlePick.group(_extSubs);
+    final list = [...g.english, ...g.arabic, ...g.other];
+    final names = SubtitlePick.labels(list);
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
@@ -203,7 +286,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               else
                 for (var i = 0; i < list.length; i++)
                   ListTile(
-                    title: Text('${list[i].label} ${i + 1}'),
+                    title: Text(names[list[i].url] ?? list[i].label),
                     onTap: () {
                       Navigator.pop(ctx);
                       _setSecondary(url: list[i].url, label: list[i].label);
@@ -300,6 +383,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final sp = widget.subtitlePath;
       if (sp != null) {
         _player.setSubtitleTrack(SubtitleTrack.uri(sp, title: 'عربي (محفوظة)', language: 'ara'));
+        _autoSubDone = true;
+        _set(() => _activeSubLabel = 'عربي (محفوظة)');
       }
       final saved = ProgressStore.read(widget.videoId);
       if (saved != null && saved > 10000) _player.seek(Duration(milliseconds: saved));
@@ -394,84 +479,167 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return t.isEmpty ? 'مسار $id' : t;
   }
 
+  Widget _subTile(String title, {required bool selected, required VoidCallback onTap}) => ListTile(
+        dense: true,
+        selected: selected,
+        title: Text(title),
+        trailing: selected ? const Icon(Icons.check, size: 18) : null,
+        onTap: onTap,
+      );
+
+  /// تبويب الترجمة: عربي ثم إنجليزي، واللغات الثانية مطوية
+  List<Widget> _subtitleTab(BuildContext ctx) {
+    final cur = _player.state.track.subtitle;
+    final embedded = _player.state.tracks.subtitle.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    final g = SubtitlePick.group(_extSubs);
+    final names = SubtitlePick.labels([...g.arabic, ...g.english, ...g.other]);
+
+    final embAr = embedded.where((t) => SubtitlePick.matchesTrack(t.language, t.title, 'ara')).toList();
+    final embEn = embedded.where((t) => SubtitlePick.matchesTrack(t.language, t.title, 'eng')).toList();
+    final embOther = embedded.where((t) => !embAr.contains(t) && !embEn.contains(t)).toList();
+
+    Widget embTile(SubtitleTrack t) => _subTile(
+          '${_trackName(t)} (مدمجة)',
+          selected: t == cur,
+          onTap: () {
+            Navigator.pop(ctx);
+            _useEmbedded(t);
+          },
+        );
+    Widget extTile(SubtitleItem x) => _subTile(
+          names[x.url] ?? x.label,
+          selected: _activeExtUrl == x.url,
+          onTap: () {
+            Navigator.pop(ctx);
+            _useExternal(x);
+          },
+        );
+
+    final curName = _activeSubLabel ??
+        (cur.id == 'no' ? 'بدون' : (cur.id == 'auto' ? 'تلقائي' : _trackName(cur)));
+    final otherCount = embOther.length + g.other.length;
+    final hasMain = embAr.isNotEmpty || embEn.isNotEmpty || g.arabic.isNotEmpty || g.english.isNotEmpty;
+
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(24, 12, 24, 4),
+        child: Text('الحالية: $curName'),
+      ),
+      _subTile(
+        'بدون ترجمة',
+        selected: cur.id == 'no',
+        onTap: () {
+          Navigator.pop(ctx);
+          _useEmbedded(SubtitleTrack.no());
+        },
+      ),
+      if (embAr.isNotEmpty || g.arabic.isNotEmpty) ...[
+        _section('عربي'),
+        for (final t in embAr) embTile(t),
+        for (final x in g.arabic) extTile(x),
+      ],
+      if (embEn.isNotEmpty || g.english.isNotEmpty) ...[
+        _section('إنجليزي'),
+        for (final t in embEn) embTile(t),
+        for (final x in g.english) extTile(x),
+      ],
+      if (_loadingSubs) const ListTile(dense: true, title: Text('جاري البحث عن ترجمات...')),
+      if (!_loadingSubs && !hasMain)
+        const ListTile(dense: true, title: Text('ما لقيت ترجمة عربية أو إنجليزية')),
+      if (otherCount > 0)
+        ExpansionTile(
+          title: Text('لغات أخرى ($otherCount)'),
+          children: [
+            for (final t in embOther) embTile(t),
+            for (final x in g.other) extTile(x),
+          ],
+        ),
+      ListTile(
+        dense: true,
+        leading: const Icon(Icons.folder_open),
+        title: const Text('اختيار ملف ترجمة من الجهاز'),
+        onTap: () {
+          Navigator.pop(ctx);
+          _pickLocalSubtitle();
+        },
+      ),
+    ];
+  }
+
+  List<Widget> _audioTab(BuildContext ctx) {
+    final cur = _player.state.track.audio;
+    final tracks = _player.state.tracks.audio.where((t) => t.id != 'no').toList();
+    final real = tracks.where((t) => t.id != 'auto').length;
+    return [
+      if (real <= 1) const ListTile(dense: true, title: Text('فيه مسار صوت واحد فقط')),
+      for (final t in tracks)
+        _subTile(
+          _label(t.id, t.title, t.language),
+          selected: t == cur,
+          onTap: () {
+            _player.setAudioTrack(t);
+            Navigator.pop(ctx);
+          },
+        ),
+    ];
+  }
+
+  List<Widget> _adjustTab(BuildContext ctx, void Function(VoidCallback) setD) => [
+        _section('ضبط الترجمة'),
+        _adjustRow(
+          'التوقيت: ${_subDelay.toStringAsFixed(1)} ث',
+          () => _applyDelay(_subDelay - 0.5, setD),
+          () => _applyDelay(_subDelay + 0.5, setD),
+          () => _applyDelay(0, setD),
+        ),
+        _adjustRow(
+          'الحجم: ${_subSize.round()}',
+          () => _applySize(_subSize - 4, setD),
+          () => _applySize(_subSize + 4, setD),
+          () => _applySize(34, setD),
+        ),
+        _section('ترجمة ثانية'),
+        ListTile(
+          leading: const Icon(Icons.layers),
+          title: const Text('عرض ترجمتين بنفس الوقت'),
+          subtitle: Text(_loading2 ? 'جاري التحميل...' : (_label2 ?? 'غير مفعّلة')),
+          onTap: () {
+            Navigator.pop(ctx);
+            _showSecondary();
+          },
+        ),
+      ];
+
   Future<void> _showTracks() async {
-    final tracks = _player.state.tracks;
-    final cur = _player.state.track;
+    final h = MediaQuery.of(context).size.height;
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
         textDirection: TextDirection.rtl,
         child: StatefulBuilder(
-          builder: (ctx, setD) => SimpleDialog(
-            title: const Text('الصوت والترجمة'),
-            children: [
-              _section('الصوت'),
-              for (final t in tracks.audio)
-                ListTile(
-                  selected: t == cur.audio,
-                  title: Text(_label(t.id, t.title, t.language)),
-                  onTap: () {
-                    _player.setAudioTrack(t);
-                    Navigator.pop(ctx);
-                  },
+          builder: (ctx, setD) => Dialog(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 520, maxHeight: h * 0.9),
+              child: DefaultTabController(
+                length: 3,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const TabBar(tabs: [Tab(text: 'الترجمة'), Tab(text: 'الصوت'), Tab(text: 'ضبط')]),
+                    Flexible(
+                      child: SizedBox(
+                        height: h * 0.9 - 56,
+                        child: TabBarView(children: [
+                          ListView(children: _subtitleTab(ctx)),
+                          ListView(children: _audioTab(ctx)),
+                          ListView(children: _adjustTab(ctx, setD)),
+                        ]),
+                      ),
+                    ),
+                  ],
                 ),
-              _section('الترجمة المدمجة'),
-              for (final t in tracks.subtitle)
-                ListTile(
-                  selected: t == cur.subtitle,
-                  title: Text(_label(t.id, t.title, t.language)),
-                  onTap: () {
-                    _player.setSubtitleTrack(t);
-                    Navigator.pop(ctx);
-                  },
-                ),
-              _section('ترجمات خارجية'),
-              if (_loadingSubs)
-                const ListTile(title: Text('جاري البحث عن ترجمات...'))
-              else if (_extSubs.isEmpty)
-                const ListTile(title: Text('ما لقيت ترجمات من الإضافات'))
-              else
-                for (var i = 0; i < _extSubs.length; i++)
-                  ListTile(
-                    title: Text('${_extSubs[i].label} ${i + 1}'),
-                    onTap: () {
-                      final x = _extSubs[i];
-                      _player.setSubtitleTrack(SubtitleTrack.uri(x.url, title: x.label, language: x.lang));
-                      Navigator.pop(ctx);
-                    },
-                  ),
-              ListTile(
-                leading: const Icon(Icons.folder_open),
-                title: const Text('اختيار ملف ترجمة من الجهاز'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _pickLocalSubtitle();
-                },
               ),
-              _section('ترجمة ثانية'),
-              ListTile(
-                leading: const Icon(Icons.layers),
-                title: const Text('عرض ترجمتين بنفس الوقت'),
-                subtitle: Text(_loading2 ? 'جاري التحميل...' : (_label2 ?? 'غير مفعّلة')),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showSecondary();
-                },
-              ),
-              _section('ضبط الترجمة'),
-              _adjustRow(
-                'التوقيت: ${_subDelay.toStringAsFixed(1)} ث',
-                () => _applyDelay(_subDelay - 0.5, setD),
-                () => _applyDelay(_subDelay + 0.5, setD),
-                () => _applyDelay(0, setD),
-              ),
-              _adjustRow(
-                'الحجم: ${_subSize.round()}',
-                () => _applySize(_subSize - 4, setD),
-                () => _applySize(_subSize + 4, setD),
-                () => _applySize(34, setD),
-              ),
-            ],
+            ),
           ),
         ),
       ),
