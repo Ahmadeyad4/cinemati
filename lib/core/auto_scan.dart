@@ -10,6 +10,7 @@ import 'skip_store.dart';
 class AutoScan {
   static bool _cancel = false;
   static bool running = false;
+  static bool lastCancelled = false; // هل آخر فحص انلغى قبل ما يكتمل؟
   static void cancel() => _cancel = true;
 
   static Future<List<SkipRange>> run({
@@ -49,6 +50,7 @@ class AutoScan {
         }
         onProgress?.call(t.inMilliseconds / total.inMilliseconds);
       }
+      lastCancelled = _cancel;
       onProgress?.call(1);
     } finally {
       running = false;

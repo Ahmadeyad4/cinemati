@@ -8,6 +8,7 @@ import 'addon.dart';
 import 'addon_store.dart';
 import 'foreground_service.dart';
 import 'models.dart';
+import 'scan_queue.dart';
 import 'settings_store.dart';
 import 'subtitle_pick.dart';
 import 'torrent_service.dart';
@@ -345,7 +346,10 @@ class DownloadManager extends ChangeNotifier {
     if (r == null) return;
     if (u is TaskStatusUpdate) {
       r.status = u.status.index;
-      if (u.status == TaskStatus.complete) r.progress = 1;
+      if (u.status == TaskStatus.complete) {
+        r.progress = 1;
+        _scheduleScan(r);
+      }
       _persist(r);
     } else if (u is TaskProgressUpdate) {
       if (u.progress >= 0) r.progress = u.progress;
@@ -610,10 +614,16 @@ class DownloadManager extends ChangeNotifier {
       r.speed = 0;
       r.etaSec = null;
       r.status = TaskStatus.complete.index;
+      _scheduleScan(r);
     }
     _persist(r);
     notifyListeners();
     _pump();
+  }
+
+  /// بعد اكتمال التنزيل: نضيف الفيلم لطابور فحص المشاهد (إذا مفعّل)
+  void _scheduleScan(DownloadRecord r) {
+    videoPath(r).then((p) => ScanQueue.enqueue(r.videoId, p)).catchError((_) {});
   }
 
   /// ملف الفيديو الخاص بهالتنزيل: المسار المختار لو عرفناه، وإلا نبحث بالمجلد

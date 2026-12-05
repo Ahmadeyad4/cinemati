@@ -22,6 +22,20 @@ class SettingsStore {
       ((_box.get('skipCats') as List?) ?? const ['sex', 'nudity']).cast<String>();
   static Future<void> setSkipCats(List<String> v) => _box.put('skipCats', v);
 
+  /// مظهر الترجمة
+  static int get subColor => (_box.get('subColor', defaultValue: 0) as num).toInt();
+  static Future<void> setSubColor(int v) => _box.put('subColor', v);
+  static int get subBg => (_box.get('subBg', defaultValue: 1) as num).toInt(); // 0 بدون | 1 شفافة | 2 سوداء
+  static Future<void> setSubBg(int v) => _box.put('subBg', v);
+  static bool get subOutline => _box.get('subOutline', defaultValue: false) as bool;
+  static Future<void> setSubOutline(bool v) => _box.put('subOutline', v);
+  static bool get subBold => _box.get('subBold', defaultValue: false) as bool;
+  static Future<void> setSubBold(bool v) => _box.put('subBold', v);
+
+  /// فحص المشاهد تلقائياً بعد اكتمال تنزيل فيلم
+  static bool get autoScanAfterDownload => _box.get('autoScanDl', defaultValue: true) as bool;
+  static Future<void> setAutoScanAfterDownload(bool v) => _box.put('autoScanDl', v);
+
   /// تنزيل بالواي فاي فقط
   static bool get wifiOnly => _box.get('wifiOnly', defaultValue: false) as bool;
   static Future<void> setWifiOnly(bool v) => _box.put('wifiOnly', v);
