@@ -747,9 +747,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (ms >= r.startMs && ms < r.endMs && (r.category == 'manual' || cats.contains(r.category))) {
         _lastSkip = now;
         _player.seek(Duration(milliseconds: r.endMs));
-        ScaffoldMessenger.maybeOf(context)
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: Text('تم تخطي مشهد'), duration: Duration(seconds: 1)));
+        _toast('تم تخطي مشهد', seconds: 1);
         return;
       }
     }
@@ -797,9 +795,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _toast('تمت إضافة ${found.length} مشهد');
   }
 
-  void _toast(String t) => ScaffoldMessenger.maybeOf(context)
-    ?..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(t), duration: const Duration(seconds: 2)));
+  /// رسالة بأعلى الشاشة (حتى ما تتداخل مع رسائل الترجمة اللي تظهر تحت)
+  String? _note;
+  Timer? _noteTimer;
+  void _toast(String t, {int seconds = 3}) {
+    _noteTimer?.cancel();
+    _set(() => _note = t);
+    _noteTimer = Timer(Duration(seconds: seconds), () => _set(() => _note = null));
+  }
 
   String _mmss(int ms) => _fmt(Duration(milliseconds: ms));
 
@@ -915,10 +918,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final next = (_fitMode + 1) % _fits.length;
     SettingsStore.setVideoFit(next);
     _set(() => _fitMode = next);
-    ScaffoldMessenger.maybeOf(context)
-      ?..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-          content: Text('عرض الشاشة: ${_fitNames[next]}'), duration: const Duration(seconds: 1)));
+    _toast('عرض الشاشة: ${_fitNames[next]}', seconds: 1);
     _showControls();
   }
 
@@ -984,6 +984,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void dispose() {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
+    _noteTimer?.cancel();
     AutoScan.cancel();
     for (final s in _subs) {
       s.cancel();
@@ -1024,6 +1025,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ),
                 _subtitleLayer(),
+                if (_note != null)
+                  Positioned(
+                    top: 24,
+                    left: 24,
+                    right: 24,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xCC000000),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Directionality(
+                            textDirection: TextDirection.rtl,
+                            child: Text(_note!, style: const TextStyle(fontSize: 15)),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_buffering && _error == null) const Center(child: CircularProgressIndicator()),
                 if (_error != null)
                   Center(
