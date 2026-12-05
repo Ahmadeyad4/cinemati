@@ -54,6 +54,7 @@ class SkipStore {
   /// هل انفحص هذا الفيلم تلقائياً من قبل؟ (حتى لو ما لقينا شي)
   static bool wasScanned(String id) => _box.get('$id#scanned') == true;
   static Future<void> markScanned(String id) => _box.put('$id#scanned', true);
+  static Future<void> clearScanned(String id) => _box.delete('$id#scanned');
 
   static Future<void> save(String id, List<SkipRange> list) =>
       _box.put(id, list.map((e) => e.toMap()).toList());
