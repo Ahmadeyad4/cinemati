@@ -1,0 +1,39 @@
+name: Create signing key
+
+# تشغيل مرة وحدة بس: يولّد مفتاح توقيع التطبيق ويحفظه مباشرة كأسرار بالمستودع
+# (المفتاح ما يطلع من GitHub ولا ينطبع بالسجل). يحتاج سر GH_PAT مؤقت.
+on:
+  workflow_dispatch:
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Generate keystore and store as repository secrets
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::أضف سر GH_PAT أولاً (توكن بصلاحية Secrets: Read and write)"
+            exit 1
+          fi
+          # ما نكتب فوق مفتاح موجود: تغييره يمنع التحديث على النسخ المثبتة
+          if gh secret list --repo "$GITHUB_REPOSITORY" | grep -q '^KEYSTORE_BASE64'; then
+            echo "::error::مفتاح التوقيع موجود مسبقاً. لا تغيّره إلا للضرورة (راح تنحذف النسخ المثبتة وتنعاد)"
+            exit 1
+          fi
+          pass=$(openssl rand -hex 16)
+          echo "::add-mask::$pass"
+          keytool -genkeypair -keystore release.jks -alias cinemati -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$pass" -keypass "$pass" -dname "CN=Cinemati, O=Cinemati, C=IQ"
+          base64 -w0 release.jks | gh secret set KEYSTORE_BASE64 --repo "$GITHUB_REPOSITORY"
+          printf '%s' "$pass" | gh secret set KEYSTORE_PASSWORD --repo "$GITHUB_REPOSITORY"
+          printf '%s' "$pass" | gh secret set KEY_PASSWORD --repo "$GITHUB_REPOSITORY"
+          printf '%s' "cinemati" | gh secret set KEY_ALIAS --repo "$GITHUB_REPOSITORY"
+          rm -f release.jks
+          echo "تم: انحفظت الأسرار الأربعة. احذف GH_PAT والتوكن الآن."
