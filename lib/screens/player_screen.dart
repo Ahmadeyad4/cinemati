@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/settings_store.dart';
+import '../core/skip_store.dart';
 import '../core/subtitle_cues.dart';
 import '../core/subtitle_pick.dart';
 
@@ -49,6 +51,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _playing = true;
   bool _buffering = true;
   bool _resumed = false;
+  late List<SkipRange> _skips = SkipStore.read(widget.videoId);
+  Duration? _markStart; // بداية مشهد يدوي قيد التحديد
+  DateTime _lastSkip = DateTime.fromMillisecondsSinceEpoch(0);
   int _fitMode = SettingsStore.videoFit; // 0 contain | 1 cover | 2 fill
   static const _fits = [BoxFit.contain, BoxFit.cover, BoxFit.fill];
   static const _fitNames = ['حجم أصلي', 'ملء الشاشة', 'تمديد'];
@@ -86,6 +91,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.position.listen((v) {
         _set(() => _pos = v);
         _checkResume(v);
+        _checkSkip(v);
       }),
       _player.stream.duration.listen(_onDuration),
       _player.stream.error.listen((e) => _set(() => _error = e)),
@@ -714,6 +720,140 @@ class _PlayerScreenState extends State<PlayerScreen> {
     return h > 0 ? '$h:$m:$s' : '$m:$s';
   }
 
+  /// إذا دخلنا مشهد مفعّل: نقفز لنهايته
+  void _checkSkip(Duration pos) {
+    if (!SettingsStore.skipOn || _skips.isEmpty || _resumeTarget != null) return;
+    final now = DateTime.now();
+    if (now.difference(_lastSkip) < const Duration(milliseconds: 800)) return;
+    final cats = SettingsStore.skipCats;
+    final ms = pos.inMilliseconds;
+    for (final r in _skips) {
+      if (ms >= r.startMs && ms < r.endMs && (r.category == 'manual' || cats.contains(r.category))) {
+        _lastSkip = now;
+        _player.seek(Duration(milliseconds: r.endMs));
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('تم تخطي مشهد'), duration: Duration(seconds: 1)));
+        return;
+      }
+    }
+  }
+
+  Future<void> _saveSkips() async {
+    _skips.sort((a, b) => a.startMs.compareTo(b.startMs));
+    await SkipStore.save(widget.videoId, _skips);
+  }
+
+  Future<void> _importMcf() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+    final f = res?.files.single;
+    final bytes = f?.bytes;
+    if (bytes == null) return;
+    final found = SkipStore.parseMcf(utf8.decode(bytes, allowMalformed: true).replaceFirst('\uFEFF', ''));
+    if (found.isEmpty) {
+      _toast('ما لقيت مشاهد بالملف');
+      return;
+    }
+    _skips = [..._skips.where((r) => r.category == 'manual'), ...found];
+    await _saveSkips();
+    _toast('تمت إضافة ${found.length} مشهد');
+  }
+
+  void _toast(String t) => ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(t), duration: const Duration(seconds: 2)));
+
+  String _mmss(int ms) => _fmt(Duration(milliseconds: ms));
+
+  Future<void> _showSkipDialog() async {
+    final h = MediaQuery.of(context).size.height;
+    await showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: StatefulBuilder(
+          builder: (ctx, setD) {
+            final cats = SettingsStore.skipCats;
+            return Dialog(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: 520, maxHeight: h * 0.9),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    SwitchListTile(
+                      title: const Text('تخطي المشاهد'),
+                      value: SettingsStore.skipOn,
+                      onChanged: (v) async {
+                        await SettingsStore.setSkipOn(v);
+                        setD(() {});
+                      },
+                    ),
+                    _section('التصنيفات اللي تنتخطى'),
+                    ...skipCategoryNames.entries.map((e) => CheckboxListTile(
+                          dense: true,
+                          title: Text(e.value),
+                          value: cats.contains(e.key),
+                          onChanged: (v) async {
+                            final n = [...cats];
+                            v == true ? n.add(e.key) : n.remove(e.key);
+                            await SettingsStore.setSkipCats(n);
+                            setD(() {});
+                          },
+                        )),
+                    _section('تحديد مشهد بنفسك'),
+                    ListTile(
+                      leading: Icon(_markStart == null ? Icons.flag_outlined : Icons.flag),
+                      title: Text(_markStart == null
+                          ? 'ابدأ تحديد مشهد من هنا (${_fmt(_pos)})'
+                          : 'انتهى المشهد هنا (${_fmt(_pos)}) — البداية ${_fmt(_markStart!)}'),
+                      onTap: () async {
+                        if (_markStart == null) {
+                          _markStart = _pos;
+                        } else {
+                          final s = _markStart!.inMilliseconds, e = _pos.inMilliseconds;
+                          _markStart = null;
+                          if (e > s + 500) {
+                            _skips.add(SkipRange(s, e, 'manual'));
+                            await _saveSkips();
+                          }
+                        }
+                        setD(() {});
+                      },
+                    ),
+                    ListTile(
+                      leading: const Icon(Icons.file_open),
+                      title: const Text('استيراد ملف مشاهد (.mcf)'),
+                      onTap: () async {
+                        await _importMcf();
+                        setD(() {});
+                      },
+                    ),
+                    if (_skips.isNotEmpty) _section('المشاهد المحفوظة (${_skips.length})'),
+                    ..._skips.map((r) => ListTile(
+                          dense: true,
+                          title: Text('${_mmss(r.startMs)}  →  ${_mmss(r.endMs)}'),
+                          subtitle: Text(r.category == 'manual' ? 'يدوي' : (skipCategoryNames[r.category] ?? r.category)),
+                          trailing: IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              _skips.remove(r);
+                              await _saveSkips();
+                              setD(() {});
+                            },
+                          ),
+                          onTap: () => _player.seek(Duration(milliseconds: (r.startMs - 3000).clamp(0, r.startMs).toInt())),
+                        )),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    _focus.requestFocus();
+  }
+
   void _cycleFit() {
     final next = (_fitMode + 1) % _fits.length;
     SettingsStore.setVideoFit(next);
@@ -750,6 +890,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
               tooltip: 'عرض الشاشة: ${_fitNames[_fitMode]}',
               icon: Icon(_fitMode == 0 ? Icons.fit_screen : (_fitMode == 1 ? Icons.crop_free : Icons.aspect_ratio)),
               onPressed: _cycleFit,
+            ),
+            IconButton(
+              tooltip: 'تخطي المشاهد',
+              icon: Icon(SettingsStore.skipOn ? Icons.visibility_off : Icons.visibility),
+              onPressed: _showSkipDialog,
             ),
             IconButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _showTracks),
           ]),
