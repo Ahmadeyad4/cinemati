@@ -1,7 +1,9 @@
 import 'package:background_downloader/background_downloader.dart' show TaskStatus;
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
+import '../core/scan_queue.dart';
 import '../core/settings_store.dart';
+import '../core/skip_store.dart';
 import '../widgets/torrent_settings.dart';
 import 'player_screen.dart';
 
@@ -143,7 +145,7 @@ class DownloadsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('التنزيلات')),
       body: AnimatedBuilder(
-        animation: dm,
+        animation: Listenable.merge([dm, ScanQueue.changes]),
         builder: (context, _) {
           final list = dm.all;
           final wifi = SwitchListTile(
@@ -192,6 +194,16 @@ class DownloadsScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(_statusText(r)),
+                    if (r.isComplete)
+                      Text(
+                        ScanQueue.statusText(r.videoId),
+                        style: const TextStyle(fontSize: 12, color: Colors.white54),
+                      ),
+                    if (r.isComplete && ScanQueue.isBusyWith(r.videoId) && ScanQueue.statusText(r.videoId).contains('%'))
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: LinearProgressIndicator(minHeight: 3),
+                      ),
                     if (active)
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
@@ -210,6 +222,18 @@ class DownloadsScreen extends StatelessWidget {
                         icon: const Icon(Icons.play_circle_outline),
                         tooltip: 'شاهد أثناء التنزيل',
                         onPressed: () => _watch(context, r),
+                      ),
+                    if (r.isComplete)
+                      IconButton(
+                        icon: const Icon(Icons.auto_awesome),
+                        tooltip: 'فحص المشاهد (إعادة)',
+                        onPressed: ScanQueue.isBusyWith(r.videoId)
+                            ? null
+                            : () async {
+                                final p = await dm.videoPath(r);
+                                SkipStore.clearScanned(r.videoId);
+                                ScanQueue.enqueue(r.videoId, p, force: true);
+                              },
                       ),
                     if (st == TaskStatus.running)
                       IconButton(icon: const Icon(Icons.pause), onPressed: () => dm.pause(r)),
