@@ -1,8 +1,10 @@
-import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:http/http.dart' as http;
-import 'package:ota_update/ota_update.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class UpdateInfo {
   final String version; // مثل 1.2.5.6
@@ -79,36 +81,54 @@ class Updater {
     );
   }
 
-  /// يحمّل ويثبّت. يرجع null لو وصلنا لشاشة التثبيت، أو نص الخطأ.
+  /// يحمّل الـ APK بنفسنا (بدون مكتبة ota_update اللي كانت تنهار) ويفتح شاشة التثبيت.
+  /// يرجع null لو انفتحت شاشة التثبيت، أو نص الخطأ.
   static Future<String?> install(UpdateInfo u, void Function(double? progress) onProgress) async {
-    final done = Completer<String?>();
-    void finish(String? v) {
-      if (!done.isCompleted) done.complete(v);
-    }
-
     try {
-      OtaUpdate().execute(u.url, destinationFilename: 'cinemati-${u.version}.apk').listen(
-        (e) {
-          final st = e.status.toString();
-          if (st.contains('PERMISSION')) {
-            finish('اسمح لسينماتي بتثبيت التطبيقات من الإعدادات، ثم جرّب التحديث مرة ثانية');
-          } else if (st.contains('ALREADY_RUNNING')) {
-            finish('التحديث شغّال بالفعل');
-          } else if (st.contains('ERROR') || st.contains('CANCELED')) {
-            finish('فشل التحديث ($st)');
-          } else if (st.contains('DOWNLOADING')) {
-            final p = double.tryParse(e.value ?? '');
-            onProgress(p == null ? null : p / 100);
-          } else if (st.contains('INSTALL')) {
-            finish(null); // انفتحت شاشة التثبيت
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/cinemati-${u.version}.apk');
+      if (await file.exists()) await file.delete();
+
+      final client = http.Client();
+      try {
+        final resp = await client
+            .send(http.Request('GET', Uri.parse(u.url)))
+            .timeout(const Duration(seconds: 30));
+        if (resp.statusCode != 200) return 'فشل التحميل (${resp.statusCode})';
+        final total = resp.contentLength ?? u.size ?? 0;
+        var got = 0, lastPct = -1;
+        final sink = file.openWrite();
+        try {
+          await for (final chunk in resp.stream) {
+            sink.add(chunk);
+            got += chunk.length;
+            if (total > 0) {
+              final pct = (got * 100 ~/ total).clamp(0, 100);
+              if (pct != lastPct) {
+                lastPct = pct;
+                onProgress(pct / 100);
+              }
+            }
           }
-        },
-        onError: (Object e) => finish('فشل التحديث: $e'),
-        onDone: () => finish(null),
-      );
+        } finally {
+          await sink.close();
+        }
+        if (total > 0 && got < total) return 'التحميل ما اكتمل، جرّب مرة ثانية';
+      } finally {
+        client.close();
+      }
+
+      final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+      if (r.type == ResultType.done) return null;
+      // التثبيت المباشر ما اشتغل: نفتح الرابط بالمتصفح كاحتياط
+      try {
+        await launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication);
+        return 'تعذر فتح شاشة التثبيت (${r.message}). فتحنا الرابط بالمتصفح، نزّل الملف وثبّته منه';
+      } catch (_) {
+        return 'تعذر فتح شاشة التثبيت: ${r.message}';
+      }
     } catch (e) {
       return 'فشل التحديث: $e';
     }
-    return done.future;
   }
 }
