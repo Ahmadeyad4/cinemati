@@ -28,6 +28,8 @@ class PlayerScreen extends StatefulWidget {
   final String? subtitlePath2; // الترجمة الثانية المحفوظة
   final String? poster; // لصف متابعة المشاهدة
   final int? startMs; // موضع البدء (من بطاقة متابعة المشاهدة)
+  final String? torrentMagnet; // لو التشغيل تورنت: نحفظ الـ magnet بدل الرابط المحلي
+  final int? torrentFileIdx;
   const PlayerScreen({
     super.key,
     required this.url,
@@ -38,6 +40,8 @@ class PlayerScreen extends StatefulWidget {
     this.subtitlePath2,
     this.poster,
     this.startMs,
+    this.torrentMagnet,
+    this.torrentFileIdx,
   });
 
   @override
@@ -523,13 +527,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       ProgressStore.clear(widget.videoId); // خلّص المشاهدة
     } else {
       ProgressStore.save(widget.videoId, p.inMilliseconds);
-      // روابط التورنت المحلية تموت بعد إغلاق المشغّل، فما نحفظها بالمتابعة
-      if (p.inSeconds > 10 && !widget.url.startsWith('http://127.0.0.1')) {
+      // روابط التورنت المحلية تموت بعد إغلاق المشغّل: نحفظ الـ magnet بدلها لو عندنا
+      final magnet = widget.torrentMagnet;
+      final isLocalLink = widget.url.startsWith('http://127.0.0.1');
+      if (p.inSeconds > 10 && (magnet != null || !isLocalLink)) {
         ProgressStore.saveWatching(
           videoId: widget.videoId,
           title: widget.title,
           type: widget.type,
-          url: widget.url,
+          url: magnet ?? widget.url,
+          fileIdx: magnet != null ? widget.torrentFileIdx : null,
           poster: widget.poster,
           posMs: p.inMilliseconds,
           durMs: _dur.inMilliseconds,

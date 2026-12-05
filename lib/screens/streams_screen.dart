@@ -165,6 +165,8 @@ class _StreamsScreenState extends State<StreamsScreen> {
           videoId: widget.videoId,
           type: widget.type,
           poster: widget.poster,
+          torrentMagnet: TorrentService.magnetOf(s),
+          torrentFileIdx: s.fileIdx,
         ),
       ),
     );
