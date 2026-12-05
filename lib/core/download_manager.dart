@@ -9,6 +9,7 @@ import 'addon_store.dart';
 import 'foreground_service.dart';
 import 'models.dart';
 import 'settings_store.dart';
+import 'subtitle_pick.dart';
 import 'torrent_service.dart';
 
 class DownloadRecord {
@@ -20,6 +21,7 @@ class DownloadRecord {
   final String filename;
   final int createdAt;
   String? subFilename; // الترجمة المحفوظة مع الفيديو (إن لقينا عربي)
+  String? subFilename2; // الترجمة الثانية المحفوظة (حسب لغتها المفضلة)
   int status; // TaskStatus.index
   double progress; // 0..1
   int? size; // بايت
@@ -45,6 +47,7 @@ class DownloadRecord {
     required this.filename,
     required this.createdAt,
     this.subFilename,
+    this.subFilename2,
     this.status = 0,
     this.progress = 0,
     this.size,
@@ -67,6 +70,7 @@ class DownloadRecord {
         'filename': filename,
         'createdAt': createdAt,
         'subFilename': subFilename,
+        'subFilename2': subFilename2,
         'status': status,
         'progress': progress,
         'size': size,
@@ -84,6 +88,7 @@ class DownloadRecord {
         filename: j['filename'] as String,
         createdAt: j['createdAt'] as int,
         subFilename: j['subFilename'] as String?,
+        subFilename2: j['subFilename2'] as String?,
         status: j['status'] as int,
         progress: (j['progress'] as num).toDouble(),
         size: j['size'] as int?,
@@ -657,14 +662,38 @@ class DownloadManager extends ChangeNotifier {
     return all;
   }
 
-  /// نحفظ أول ترجمة عربية لقيناها جنب الفيديو حتى تشتغل بدون إنترنت
+  /// نحفظ أول ترجمة عربية، والترجمة الثانية (حسب لغتها المفضلة) جنب الفيديو حتى تشتغل بدون إنترنت
   Future<void> _saveSubtitle(DownloadRecord r) async {
     try {
-      final ar = (await _fetchSubs(r.type, r.videoId)).where((s) => s.isArabic).toList();
-      if (ar.isEmpty) return;
-      final name = 'dl_${r.id}.ar.srt';
+      final all = await _fetchSubs(r.type, r.videoId);
+      final ar = all.where((s) => s.isArabic).toList();
+      if (ar.isNotEmpty) {
+        final name = 'dl_${r.id}.ar.srt';
+        if (await _downloadSub(ar.first.url, name) && _records.containsKey(r.id)) {
+          r.subFilename = name;
+          _persist(r);
+          notifyListeners();
+        }
+      }
+      final lang2 = SettingsStore.subtitleLang2;
+      if (lang2 != 'off' && lang2 != 'ara') {
+        final c2 = SubtitlePick.forLang(all, lang2);
+        if (c2.isNotEmpty) {
+          final name = 'dl_${r.id}.2.srt';
+          if (await _downloadSub(c2.first.url, name) && _records.containsKey(r.id)) {
+            r.subFilename2 = name;
+            _persist(r);
+            notifyListeners();
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _downloadSub(String url, String name) async {
+    try {
       final t = DownloadTask(
-        url: ar.first.url,
+        url: url,
         filename: name,
         directory: _dir,
         baseDirectory: BaseDirectory.applicationDocuments,
@@ -672,12 +701,10 @@ class DownloadManager extends ChangeNotifier {
         retries: 2,
       );
       final res = await FileDownloader().download(t);
-      if (res.status == TaskStatus.complete && _records.containsKey(r.id)) {
-        r.subFilename = name;
-        _persist(r);
-        notifyListeners();
-      }
-    } catch (_) {}
+      return res.status == TaskStatus.complete;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<String> videoPath(DownloadRecord r) async =>
@@ -686,6 +713,12 @@ class DownloadManager extends ChangeNotifier {
   Future<String?> subtitlePath(DownloadRecord r) async {
     if (r.subFilename == null) return null;
     final p = await _pathTask(r.subFilename!).filePath();
+    return await File(p).exists() ? p : null;
+  }
+
+  Future<String?> subtitlePath2(DownloadRecord r) async {
+    if (r.subFilename2 == null) return null;
+    final p = await _pathTask(r.subFilename2!).filePath();
     return await File(p).exists() ? p : null;
   }
 
@@ -762,6 +795,7 @@ class DownloadManager extends ChangeNotifier {
         paths.add(await _pathTask(r.filename).filePath());
       }
       if (r.subFilename != null) paths.add(await _pathTask(r.subFilename!).filePath());
+      if (r.subFilename2 != null) paths.add(await _pathTask(r.subFilename2!).filePath());
     } catch (_) {}
     for (final p in paths) {
       try {

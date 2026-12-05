@@ -27,6 +27,10 @@ class SettingsStore {
   static String get subtitleLang => _box.get('subLang', defaultValue: 'ara') as String;
   static Future<void> setSubtitleLang(String v) => _box.put('subLang', v);
 
+  /// لغة الترجمة الثانية (تنفعّل لحالها وتنحفظ مع الفيلم المنزّل). off = بدون
+  static String get subtitleLang2 => _box.get('subLang2', defaultValue: 'off') as String;
+  static Future<void> setSubtitleLang2(String v) => _box.put('subLang2', v);
+
   /// تحديث التطبيق
   static String get skippedVersion => _box.get('skipVersion', defaultValue: '') as String;
   static Future<void> setSkippedVersion(String v) => _box.put('skipVersion', v);
