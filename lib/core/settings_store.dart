@@ -11,6 +11,10 @@ class SettingsStore {
   static double get subtitleSize => (_box.get('subSize', defaultValue: 34.0) as num).toDouble();
   static Future<void> setSubtitleSize(double v) => _box.put('subSize', v);
 
+  /// وضع عرض الفيديو: 0 = كامل (أشرطة سوداء) | 1 = ملء الشاشة (قص) | 2 = تمديد
+  static int get videoFit => (_box.get('videoFit', defaultValue: 1) as num).toInt();
+  static Future<void> setVideoFit(int v) => _box.put('videoFit', v);
+
   /// تنزيل بالواي فاي فقط
   static bool get wifiOnly => _box.get('wifiOnly', defaultValue: false) as bool;
   static Future<void> setWifiOnly(bool v) => _box.put('wifiOnly', v);
