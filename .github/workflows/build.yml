@@ -3,13 +3,47 @@ name: Build APK
 on:
   push:
     branches: [main]
+    tags: ['v*'] # نسخة جديدة: v1.2.5.6
   workflow_dispatch:
+
+permissions:
+  contents: write # لرفع ملف APK على صفحة الإصدار
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # رقم النسخة من التاغ: v1.2.5.6 ← versionName=1.2.5 و versionCode=1020506
+      # (versionCode يتحسب من الأرقام الأربعة حتى يزيد دايماً، كل رقم 99 أو أقل)
+      - name: Compute version
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            v="${GITHUB_REF_NAME#v}"
+            if ! [[ "$v" =~ ^[0-9]+(\.[0-9]+){0,3}$ ]]; then
+              echo "::error::اسم التاغ لازم يكون مثل v1.2.5.6"
+              exit 1
+            fi
+            IFS=. read -r a b c d <<< "$v"
+            a=${a:-0}; b=${b:-0}; c=${c:-0}; d=${d:-0}
+            for n in $a $b $c $d; do
+              if [ "$((10#$n))" -gt 99 ]; then
+                echo "::error::كل رقم بالنسخة لازم يكون 99 أو أقل"
+                exit 1
+              fi
+            done
+            code=$((10#$a*1000000 + 10#$b*10000 + 10#$c*100 + 10#$d))
+            echo "release=true" >> "$GITHUB_OUTPUT"
+            echo "version=$((10#$a)).$((10#$b)).$((10#$c)).$((10#$d))" >> "$GITHUB_OUTPUT"
+            echo "args=--build-name=$((10#$a)).$((10#$b)).$((10#$c)) --build-number=$code" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "version=0.0.0.0" >> "$GITHUB_OUTPUT"
+            echo "args=" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -63,6 +97,41 @@ jobs:
           fi
           grep -n -B3 -A3 'scheme="stremio"' "$f"
 
+      # صلاحية تثبيت التطبيقات: ضرورية للتحديث من داخل التطبيق
+      - name: Install-packages permission
+        run: |
+          f=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'REQUEST_INSTALL_PACKAGES' "$f"; then
+            sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android">|&\n    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>|' "$f"
+          fi
+          grep -n 'REQUEST_INSTALL_PACKAGES' "$f"
+
+      # خدمة المقدمة (Foreground Service): تخلي تنزيل التورنت يكمل والتطبيق بالخلفية
+      - name: Foreground service manifest
+        run: |
+          f=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'FOREGROUND_SERVICE_DATA_SYNC' "$f"; then
+            python3 - "$f" <<'PY'
+          import sys
+          f = sys.argv[1]
+          s = open(f, encoding="utf-8").read()
+          perms = """
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+              <uses-permission android:name="android.permission.WAKE_LOCK"/>
+              """
+          svc = """
+                  <service android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
+                      android:foregroundServiceType="dataSync"
+                      android:exported="false"/>
+              """
+          s = s.replace("<application", perms + "<application", 1)
+          s = s.replace("</application>", svc + "</application>", 1)
+          open(f, "w", encoding="utf-8").write(s)
+          PY
+          fi
+          grep -n -i 'foreground' "$f"
+
       - name: Force compileSdk 36 for all plugins
         run: |
           mkdir -p ~/.gradle/init.d
@@ -96,7 +165,100 @@ jobs:
           echo "----- build.gradle.kts -----"
           cat "$f"
 
+      # مكتبة التحديث (ota_update) تحتاج تفعيل core library desugaring
+      # نفعّله بطريقتين: تعديل build.gradle.kts + سكربت Gradle عام (لو فشلت وحدة تكفي الثانية)
+      - name: Core library desugaring
+        run: |
+          f=android/app/build.gradle.kts
+          python3 - "$f" <<'PY' || echo "تحذير: ما قدرنا نعدّل build.gradle.kts، نعتمد على سكربت Gradle"
+          import sys
+          f = sys.argv[1]
+          s = open(f, encoding="utf-8").read()
+          if "isCoreLibraryDesugaringEnabled" in s:
+              sys.exit(0)
+          assert "compileOptions {" in s, "compileOptions غير موجود"
+          s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+          s += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")\n}\n'
+          open(f, "w", encoding="utf-8").write(s)
+          PY
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/desugar.gradle <<'EOF'
+          allprojects {
+            afterEvaluate { p ->
+              if (p.plugins.hasPlugin('com.android.application')) {
+                try {
+                  p.android.compileOptions.coreLibraryDesugaringEnabled = true
+                  if (p.configurations.findByName('coreLibraryDesugaring') != null) {
+                    p.dependencies.add('coreLibraryDesugaring', 'com.android.tools:desugar_jdk_libs:2.1.5')
+                  }
+                  println "desugar init: enabled for ${p.name}"
+                } catch (Throwable t) {
+                  println "desugar init failed: ${t}"
+                }
+              }
+            }
+          }
+          EOF
+          echo "---- build.gradle.kts (desugar) ----"
+          grep -n -i 'desugar' "$f" || true
+
+      # توقيع ثابت: بدونه التحديث من داخل التطبيق ما يشتغل (أندرويد يرفض تحديث بتوقيع مختلف)
+      - name: Release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [ "${{ steps.ver.outputs.release }}" = "true" ]; then
+              echo "::error::أضف أسرار التوقيع (KEYSTORE_BASE64 و KEYSTORE_PASSWORD و KEY_ALIAS و KEY_PASSWORD) قبل نشر نسخة"
+              exit 1
+            fi
+            echo "ما كو مفتاح توقيع: بناء تجريبي بمفتاح debug"
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+          f=android/app/build.gradle.kts
+          if [ ! -f "$f" ]; then
+            echo "::error::build.gradle.kts غير موجود"
+            exit 1
+          fi
+          if ! grep -q 'create("release")' "$f"; then
+            python3 - "$f" <<'PY'
+          import sys
+          f = sys.argv[1]
+          s = open(f, encoding="utf-8").read()
+          block = (
+              '    signingConfigs {\n'
+              '        create("release") {\n'
+              '            storeFile = file("release.jks")\n'
+              '            storePassword = System.getenv("KEYSTORE_PASSWORD")\n'
+              '            keyAlias = System.getenv("KEY_ALIAS")\n'
+              '            keyPassword = System.getenv("KEY_PASSWORD")\n'
+              '        }\n'
+              '    }\n\n'
+          )
+          assert "    buildTypes {" in s, "buildTypes غير موجود"
+          s = s.replace("    buildTypes {", block + "    buildTypes {", 1)
+          s = s.replace('signingConfigs.getByName("debug")', 'signingConfigs.getByName("release")', 1)
+          open(f, "w", encoding="utf-8").write(s)
+          PY
+          fi
+          grep -n -A8 'signingConfigs' "$f"
+
       - run: flutter pub get
+
+      # معلوماتي فقط: يطبع أخطاء التحليل وأسماء دوال libtorrent_flutter اللي يعتمد عليها التنزيل
+      - name: Analyze and check libtorrent API names
+        run: |
+          flutter analyze --no-pub || true
+          d=$(ls -d ~/.pub-cache/hosted/pub.dev/libtorrent_flutter-* | head -1)
+          for n in pauseTorrent resumeTorrent setFilePriority downloadRate downloadSpeed savePath isFinished setUploadLimit setUploadRateLimit setUploadSpeedLimit setSequentialDownload stopStream; do
+            echo "== $n =="
+            grep -rn --include=*.dart -E "\\b$n\\b" "$d/lib" | head -5 || true
+          done
+          echo "== OtaStatus (ota_update) =="
+          grep -rn --include=*.dart -A14 "enum OtaStatus" ~/.pub-cache/hosted/pub.dev/ota_update-*/lib | head -30 || true
+          echo "== FileInfo / TorrentInfo =="
+          grep -rn --include=*.dart -A25 -E "class (FileInfo|TorrentInfo)" "$d/lib" | head -90 || true
 
       - name: Inspect libtorrent_flutter bundled binaries
         run: |
@@ -105,10 +267,14 @@ jobs:
           find "$d" \( -name "*.so" -o -name "*.a" \) | grep -i android || echo "!! لا توجد مكتبات أندرويد جاهزة داخل الحزمة"
 
       - name: Build APK (يعيد تلقائياً لو Maven حظر الطلبات)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
           for i in 1 2 3 4; do
-            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} 2>&1 | tee build.log; then exit 0; fi
+            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} --dart-define=APP_VERSION=${{ steps.ver.outputs.version }} --dart-define=UPDATE_REPO=${{ github.repository }} ${{ steps.ver.outputs.args }} 2>&1 | tee build.log; then exit 0; fi
             # نعيد المحاولة فقط لو الخطأ من الشبكة (حظر Maven 429 أو فشل تحميل)
             if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end|Error reading Zip content|SeekableByteChannel|sdkmanager" build.log; then
               echo "خطأ بالكود وليس بالشبكة، ما نعيد المحاولة"
@@ -134,3 +300,14 @@ jobs:
         with:
           name: cinemati-apk
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      # نسخة جديدة (تاغ v*): نسمّي الملف ونرفعه على صفحة الإصدار، ومنها يحدّث التطبيق نفسه
+      - name: Rename APK
+        if: steps.ver.outputs.release == 'true'
+        run: cp build/app/outputs/flutter-apk/app-release.apk "cinemati-${{ steps.ver.outputs.version }}.apk"
+
+      - name: Publish release
+        if: steps.ver.outputs.release == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: cinemati-${{ steps.ver.outputs.version }}.apk
