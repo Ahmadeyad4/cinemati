@@ -67,6 +67,7 @@ class _ContinueCard extends StatelessWidget {
             videoId: entry.videoId,
             type: entry.type,
             poster: entry.poster,
+            startMs: entry.posMs,
           ),
         ),
       ),
