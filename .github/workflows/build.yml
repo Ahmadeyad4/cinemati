@@ -132,6 +132,31 @@ jobs:
           fi
           grep -n -i 'foreground' "$f"
 
+      # nsfw_detector_flutter (الكشف التلقائي عن المشاهد) يحتاج minSdk 26 أو أعلى
+      - name: Set minSdk 26
+        run: |
+          f=android/app/build.gradle.kts
+          sed -i 's|minSdk = flutter.minSdkVersion|minSdk = 26|' "$f"
+          grep -n 'minSdk' "$f"
+
+      # tflite_flutter: جافا 11 مقابل كوتلن 17 يفشل البناء؛ نوحّدهما على 17 ونخفّف الفحص لتحذير
+      - name: Fix JVM target for tflite_flutter
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/jvm-target.gradle <<'EOF2'
+          allprojects {
+            afterEvaluate { p ->
+              if (p.name == 'tflite_flutter' && p.plugins.hasPlugin('com.android.library')) {
+                p.android.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+                p.android.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+                println "jvm-target init: tflite_flutter -> 17"
+              }
+            }
+          }
+          EOF2
+          echo "kotlin.jvm.target.validation.mode=warning" >> android/gradle.properties
+          tail -3 android/gradle.properties
+
       - name: Force compileSdk 36 for all plugins
         run: |
           mkdir -p ~/.gradle/init.d
