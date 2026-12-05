@@ -22,6 +22,7 @@ dependencies:
   app_links: ^6.3.2
   flutter_foreground_task: ^8.10.0
   connectivity_plus: ^6.0.0
+  ota_update: ">=6.0.0 <8.0.0"
 
 flutter:
   uses-material-design: true
