@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../core/season_download.dart';
 import '../core/tmdb.dart';
+import '../core/watchlist_store.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
 import 'streams_screen.dart';
@@ -256,7 +258,29 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Widget build(BuildContext context) {
     final img = item.background ?? item.poster;
     return Scaffold(
-      appBar: AppBar(title: Text(item.name)),
+      appBar: AppBar(
+        title: Text(item.name),
+        actions: [
+          ValueListenableBuilder<Box>(
+            valueListenable: WatchlistStore.box.listenable(),
+            builder: (_, __, ___) {
+              final saved = WatchlistStore.contains(item);
+              return IconButton(
+                tooltip: saved ? 'إزالة من قائمتي' : 'أريد مشاهدته',
+                icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
+                onPressed: () async {
+                  final added = await WatchlistStore.toggle(item);
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                    content: Text(added ? 'أضيف إلى قائمتي' : 'أزيل من قائمتي'),
+                    duration: const Duration(seconds: 1),
+                  ));
+                },
+              );
+            },
+          ),
+        ],
+      ),
       body: ListView(
         children: [
           if (img != null)

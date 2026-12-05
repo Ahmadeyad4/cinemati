@@ -13,6 +13,7 @@ import '../core/progress_store.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
 import '../core/auto_scan.dart';
+import '../core/scan_queue.dart';
 import '../core/subtitle_cues.dart';
 import '../core/subtitle_pick.dart';
 
@@ -73,6 +74,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _loadingSubs = true;
   double _subDelay = 0; // ثواني (موجب = الترجمة تتأخر)
   double _subSize = SettingsStore.subtitleSize;
+  int _subColorIdx = SettingsStore.subColor;
+  int _subBg = SettingsStore.subBg;
+  bool _subOutline = SettingsStore.subOutline;
+  bool _subBold = SettingsStore.subBold;
+  static const _subColors = [
+    Colors.white,
+    Color(0xFFFFEB3B),
+    Color(0xFF80DEEA),
+    Color(0xFFA5D6A7),
+    Color(0xFFFFB74D),
+  ];
+  static const _subColorNames = ['أبيض', 'أصفر', 'سماوي', 'أخضر', 'برتقالي'];
+  static const _subBgNames = ['بدون خلفية', 'خلفية شفافة', 'خلفية سوداء'];
   List<String> _primaryLines = []; // الترجمة الأساسية (من mpv)
   List<SubtitleCue> _cues2 = []; // الترجمة الثانية (نقراها احنا)
   String? _label2;
@@ -87,6 +101,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    ScanQueue.playersOpen++;
     SystemChrome.setPreferredOrientations(
         [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -377,20 +392,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
   TextDirection _dir(String t) =>
       RegExp(r'[\u0600-\u06FF]').hasMatch(t) ? TextDirection.rtl : TextDirection.ltr;
 
-  Widget _subLine(String text, double size, Color color) => Container(
-        margin: const EdgeInsets.only(top: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        decoration: BoxDecoration(
-          color: const Color(0x99000000),
-          borderRadius: BorderRadius.circular(4),
-        ),
-        child: Text(
+  Widget _subLine(String text, double size, Color color) {
+    final weight = _subBold ? FontWeight.w800 : FontWeight.w500;
+    final bg = const [Colors.transparent, Color(0x99000000), Color(0xFF000000)][_subBg.clamp(0, 2)];
+    Widget t = Text(
+      text,
+      textAlign: TextAlign.center,
+      textDirection: _dir(text),
+      style: TextStyle(fontSize: size, height: 1.3, color: color, fontWeight: weight),
+    );
+    if (_subOutline) {
+      // حدود سوداء: نرسم النص مرتين (خط خارجي ثم التعبئة فوقه)
+      t = Stack(children: [
+        Text(
           text,
           textAlign: TextAlign.center,
           textDirection: _dir(text),
-          style: TextStyle(fontSize: size, height: 1.3, color: color, fontWeight: FontWeight.w500),
+          style: TextStyle(
+            fontSize: size,
+            height: 1.3,
+            fontWeight: weight,
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = size * 0.14
+              ..strokeJoin = StrokeJoin.round
+              ..color = Colors.black,
+          ),
         ),
-      );
+        t,
+      ]);
+    }
+    return Container(
+      margin: const EdgeInsets.only(top: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(4)),
+      child: t,
+    );
+  }
 
   /// نرسم الترجمتين احنا (الثانية فوق الأساسية) حتى تنعرضون مع بعض
   Widget _subtitleLayer() {
@@ -407,8 +445,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (second.isNotEmpty) _subLine(second, _subSize * 0.85, const Color(0xFFFFE082)),
-            if (primary.isNotEmpty) _subLine(primary, _subSize, Colors.white),
+            if (second.isNotEmpty)
+              _subLine(second, _subSize * 0.85,
+                  _subColorIdx == 1 ? const Color(0xFF80DEEA) : const Color(0xFFFFE082)),
+            if (primary.isNotEmpty) _subLine(primary, _subSize, _subColors[_subColorIdx]),
           ],
         ),
       ),
@@ -683,6 +723,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
           () => _applySize(_subSize + 4, setD),
           () => _applySize(34, setD),
         ),
+        _section('مظهر الترجمة'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (var i = 0; i < _subColors.length; i++)
+                ChoiceChip(
+                  avatar: CircleAvatar(backgroundColor: _subColors[i], radius: 8),
+                  label: Text(_subColorNames[i]),
+                  selected: _subColorIdx == i,
+                  onSelected: (_) {
+                    setD(() => _subColorIdx = i);
+                    _set(() {});
+                    SettingsStore.setSubColor(i);
+                  },
+                ),
+            ],
+          ),
+        ),
+        ListTile(
+          dense: true,
+          leading: const Icon(Icons.format_color_fill),
+          title: Text(_subBgNames[_subBg]),
+          subtitle: const Text('اضغط للتغيير'),
+          onTap: () {
+            final n = (_subBg + 1) % 3;
+            setD(() => _subBg = n);
+            _set(() {});
+            SettingsStore.setSubBg(n);
+          },
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('حدود حول الحروف'),
+          value: _subOutline,
+          onChanged: (v) {
+            setD(() => _subOutline = v);
+            _set(() {});
+            SettingsStore.setSubOutline(v);
+          },
+        ),
+        SwitchListTile(
+          dense: true,
+          title: const Text('خط عريض'),
+          value: _subBold,
+          onChanged: (v) {
+            setD(() => _subBold = v);
+            _set(() {});
+            SettingsStore.setSubBold(v);
+          },
+        ),
         _section('ترجمة ثانية'),
         ListTile(
           leading: const Icon(Icons.layers),
@@ -763,8 +855,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   /// فحص تلقائي: نستبدل المشاهد التلقائية القديمة بالجديدة ونبقي اليدوية والمستوردة
+  bool _scanStartedHere = false;
   Future<void> _autoScan() async {
-    if (AutoScan.running) return;
+    if (AutoScan.running) {
+      _toast('فحص آخر جارٍ بالخلفية، انتظر لين يخلص');
+      return;
+    }
+    _scanStartedHere = true;
     _player.pause();
     _scanProg.value = 0;
     _toast('بدأ الفحص — قد ياخذ عدة دقائق');
@@ -780,6 +877,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (e) {
       _toast('تعذر الفحص: $e');
     } finally {
+      _scanStartedHere = false;
       _scanProg.value = null;
     }
   }
@@ -830,6 +928,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       value: SettingsStore.skipOn,
                       onChanged: (v) async {
                         await SettingsStore.setSkipOn(v);
+                        setD(() {});
+                      },
+                    ),
+                    SwitchListTile(
+                      title: const Text('فحص تلقائي بعد اكتمال التنزيل'),
+                      subtitle: const Text('يشتغل بالخلفية والتطبيق مفتوح'),
+                      value: SettingsStore.autoScanAfterDownload,
+                      onChanged: (v) async {
+                        await SettingsStore.setAutoScanAfterDownload(v);
                         setD(() {});
                       },
                     ),
@@ -989,7 +1096,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _hideTimer?.cancel();
     _saveTimer?.cancel();
     _noteTimer?.cancel();
-    AutoScan.cancel();
+    ScanQueue.playersOpen--;
+    if (_scanStartedHere) AutoScan.cancel();
     for (final s in _subs) {
       s.cancel();
     }

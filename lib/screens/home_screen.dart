@@ -6,6 +6,7 @@ import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/poster_row.dart';
+import '../widgets/watchlist_row.dart';
 import 'addons_screen.dart';
 import 'discover_screen.dart';
 import 'downloads_screen.dart';
@@ -114,6 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
         children: [
           if (AddonStore.urls.isEmpty) _discoverBanner(),
           const ContinueRow(),
+          const WatchlistRow(),
           for (final r in _tmdbRows) PosterRow(title: r.title, future: r.future),
           FutureBuilder<List<_RowData>>(
             future: _addonRows,
