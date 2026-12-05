@@ -1,3 +1,4 @@
+import '../widgets/update_dialog.dart';
 import 'package:flutter/material.dart';
 import '../core/addon.dart';
 import '../core/addon_store.dart';
@@ -93,6 +94,11 @@ class _HomeScreenState extends State<HomeScreen> {
               context,
               MaterialPageRoute(builder: (_) => const DownloadsScreen()),
             ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.system_update),
+            tooltip: 'التحقق من تحديث',
+            onPressed: () => checkForUpdate(context, manual: true),
           ),
           IconButton(
             icon: const Icon(Icons.extension),
