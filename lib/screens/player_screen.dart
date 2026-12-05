@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +26,7 @@ class PlayerScreen extends StatefulWidget {
   final String? subtitlePath; // ترجمة محفوظة للتشغيل بدون إنترنت
   final String? subtitlePath2; // الترجمة الثانية المحفوظة
   final String? poster; // لصف متابعة المشاهدة
+  final int? startMs; // موضع البدء (من بطاقة متابعة المشاهدة)
   const PlayerScreen({
     super.key,
     required this.url,
@@ -34,6 +36,7 @@ class PlayerScreen extends StatefulWidget {
     this.subtitlePath,
     this.subtitlePath2,
     this.poster,
+    this.startMs,
   });
 
   @override
@@ -103,7 +106,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
     ]);
 
     // نبدأ مباشرة من آخر موضع محفوظ (mpv يتعامل معه أضمن من seek بعد التشغيل)
-    final saved = ProgressStore.read(widget.videoId);
+    final stored = ProgressStore.read(widget.videoId) ?? 0;
+    final saved = math.max(stored, widget.startMs ?? 0); // نأخذ الأكبر (بطاقة المتابعة أو المحفوظ)
     Duration? start;
     if (saved != null && saved > 10000) {
       _resumeTarget = Duration(milliseconds: saved);
