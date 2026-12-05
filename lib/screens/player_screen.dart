@@ -61,6 +61,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   static const _fitNames = ['حجم أصلي', 'ملء الشاشة', 'تمديد'];
   Duration? _resumeTarget; // موضع المتابعة المنتظر؛ ما نحفظ شي قبل ما يوصله المشغّل
   int _resumeTries = 0;
+  int? _protectMs; // موضع قديم محمي من الاستبدال
   DateTime _lastResumeTry = DateTime.fromMillisecondsSinceEpoch(0);
   Duration _pos = Duration.zero;
   Duration _dur = Duration.zero;
@@ -101,7 +102,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.tracks.listen((_) => _autoSelectSubtitle()),
     ]);
 
-    _player.open(Media(widget.url));
+    // نبدأ مباشرة من آخر موضع محفوظ (mpv يتعامل معه أضمن من seek بعد التشغيل)
+    final saved = ProgressStore.read(widget.videoId);
+    Duration? start;
+    if (saved != null && saved > 10000) {
+      _resumeTarget = Duration(milliseconds: saved);
+      start = _resumeTarget;
+    }
+    _player.open(start == null ? Media(widget.url) : Media(widget.url, start: start));
     _loadExternalSubs();
     if (widget.subtitlePath2 != null) _autoSecondary(); // المحفوظة: بدون انتظار الإضافات
     _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) => _save());
@@ -430,12 +438,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
         _autoSubDone = true;
         _set(() => _activeSubLabel = 'عربي (محفوظة)');
       }
-      final saved = ProgressStore.read(widget.videoId);
-      if (saved != null && saved > 10000) {
-        _resumeTarget = Duration(milliseconds: saved);
-        _lastResumeTry = DateTime.now();
-        _player.seek(_resumeTarget!);
-      }
+      // الاحتياط: لو start ما اشتغل، _checkResume يعيد القفز لين يوصل
+      _lastResumeTry = DateTime.now();
     }
   }
 
@@ -449,8 +453,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
     final now = DateTime.now();
     if (now.difference(_lastResumeTry) < const Duration(seconds: 2)) return;
-    if (++_resumeTries > 10) {
-      _resumeTarget = null; // استسلمنا؛ نرجع نحفظ عادي
+    if (++_resumeTries > 30) {
+      // استسلمنا، لكن ما نكتب فوق الموضع القديم إلا لما نتجاوزه
+      _protectMs = t.inMilliseconds;
+      _resumeTarget = null;
       return;
     }
     _lastResumeTry = now;
@@ -460,6 +466,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _save() {
     if (_dur.inSeconds < 60) return;
     if (_resumeTarget != null) return; // لا نكتب فوق الموضع القديم قبل ما نكمل منه
+    final prot = _protectMs;
+    if (prot != null) {
+      if (_player.state.position.inMilliseconds < prot - 5000) return;
+      _protectMs = null;
+    }
     final p = _player.state.position;
     if (p.inMilliseconds > _dur.inMilliseconds * 0.95) {
       ProgressStore.clear(widget.videoId); // خلّص المشاهدة
