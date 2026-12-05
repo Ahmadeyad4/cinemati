@@ -15,6 +15,13 @@ class SettingsStore {
   static int get videoFit => (_box.get('videoFit', defaultValue: 1) as num).toInt();
   static Future<void> setVideoFit(int v) => _box.put('videoFit', v);
 
+  /// تخطي المشاهد: تشغيل + التصنيفات المفعّلة (مشاهدك اليدوية تُتخطى دائماً)
+  static bool get skipOn => _box.get('skipOn', defaultValue: true) as bool;
+  static Future<void> setSkipOn(bool v) => _box.put('skipOn', v);
+  static List<String> get skipCats =>
+      ((_box.get('skipCats') as List?) ?? const ['sex', 'nudity']).cast<String>();
+  static Future<void> setSkipCats(List<String> v) => _box.put('skipCats', v);
+
   /// تنزيل بالواي فاي فقط
   static bool get wifiOnly => _box.get('wifiOnly', defaultValue: false) as bool;
   static Future<void> setWifiOnly(bool v) => _box.put('wifiOnly', v);
