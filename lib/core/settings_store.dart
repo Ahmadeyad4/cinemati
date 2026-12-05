@@ -23,6 +23,10 @@ class SettingsStore {
   static bool get sequentialDownload => _box.get('sequential', defaultValue: false) as bool;
   static Future<void> setSequentialDownload(bool v) => _box.put('sequential', v);
 
+  /// لغة الترجمة المفضلة (ara / eng / رمز لغة آخر / off = بدون ترجمة تلقائية)
+  static String get subtitleLang => _box.get('subLang', defaultValue: 'ara') as String;
+  static Future<void> setSubtitleLang(String v) => _box.put('subLang', v);
+
   /// تحديث التطبيق
   static String get skippedVersion => _box.get('skipVersion', defaultValue: '') as String;
   static Future<void> setSkippedVersion(String v) => _box.put('skipVersion', v);
