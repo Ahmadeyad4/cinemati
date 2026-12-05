@@ -7,6 +7,8 @@ import 'core/addon_store.dart';
 import 'core/download_manager.dart';
 import 'core/progress_store.dart';
 import 'core/settings_store.dart';
+import 'core/updater.dart';
+import 'widgets/update_dialog.dart';
 import 'screens/home_screen.dart';
 
 Future<void> main() async {
@@ -53,6 +55,20 @@ class _CinematiAppState extends State<CinematiApp> {
     super.initState();
     // يستقبل روابط stremio:// (وأيضاً الرابط الذي فتح التطبيق من البداية)
     _sub = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+    // فحص التحديث بعد ما يفتح التطبيق بثواني (مرة كل 3 ساعات بالكثير)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(seconds: 4), _autoUpdate);
+    });
+  }
+
+  Future<void> _autoUpdate() async {
+    if (Updater.isDevBuild || !Updater.configured) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - SettingsStore.lastUpdateCheck < 3 * 3600 * 1000) return;
+    await SettingsStore.setLastUpdateCheck(now);
+    final ctx = _navKey.currentContext;
+    if (ctx == null) return;
+    await checkForUpdate(ctx);
   }
 
   @override
