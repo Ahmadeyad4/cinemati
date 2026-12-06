@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/season_download.dart';
@@ -10,9 +11,13 @@ import '../core/trakt_history.dart';
 import '../core/trakt_ratings.dart';
 import '../core/watchlist_store.dart';
 import '../widgets/continue_row.dart';
+import '../widgets/focus_card.dart';
+import '../widgets/poster_metrics.dart';
+import '../widgets/poster_row.dart';
 import '../widgets/shimmer.dart';
 import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
+import 'person_screen.dart';
 import 'streams_screen.dart';
 import 'trakt_screen.dart';
 
@@ -43,6 +48,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
   List<SeasonInfo> _seasons = [];
   int? _season;
   Future<List<Episode>>? _episodes;
+  Future<List<CastMember>>? _cast;
+  Future<MovieCollection?>? _collection;
 
   MetaItem get item => widget.item;
   bool get isSeries => item.type == 'series';
@@ -76,6 +83,9 @@ class _DetailsScreenState extends State<DetailsScreen> {
       tmdb = await Tmdb.findByImdb(item.id, item.type);
     }
     if (tmdb != null) {
+      // الممثلين والأجزاء المرتبطة اختيارية: ما ننتظرها
+      _cast = Tmdb.cast(tmdb, item.type);
+      if (!isSeries) _collection = Tmdb.collectionOf(tmdb);
       // التقييم والتصنيفات اختيارية: ما ننتظرها
       Tmdb.extra(tmdb, item.type).then((e) {
         if (mounted) _extra.value = e;
@@ -136,6 +146,41 @@ class _DetailsScreenState extends State<DetailsScreen> {
       watched: !now,
     );
   }
+
+  /// فتح الإعلان التشويقي على يوتيوب (تطبيق يوتيوب أو المتصفح)
+  Future<void> _openTrailer(_Ids ids) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final tmdb = ids.tmdb ?? (item.isTmdb ? item.id : null);
+    if (tmdb == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('ما لقيت إعلان لهذا العمل')));
+      return;
+    }
+    String? url;
+    try {
+      url = await Tmdb.trailerUrl(tmdb, item.type);
+    } catch (_) {}
+    if (url == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('ما لقيت إعلان لهذا العمل')));
+      return;
+    }
+    var ok = false;
+    try {
+      ok = await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {}
+    if (!ok) messenger.showSnackBar(const SnackBar(content: Text('تعذر فتح الإعلان')));
+  }
+
+  Widget _trailerBtn(_Ids ids, {required bool labeled}) => labeled
+      ? FilledButton.tonalIcon(
+          icon: const Icon(Icons.ondemand_video),
+          label: const Text('الإعلان'),
+          onPressed: () => _openTrailer(ids),
+        )
+      : IconButton.filledTonal(
+          tooltip: 'الإعلان التشويقي',
+          icon: const Icon(Icons.ondemand_video),
+          onPressed: () => _openTrailer(ids),
+        );
 
   Future<void> _toggleList() async {
     final added = await WatchlistStore.toggle(item);
@@ -435,7 +480,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
     if (isSeries) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-        child: Align(alignment: AlignmentDirectional.centerStart, child: _watchBtn(labeled: true)),
+        child: Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [_watchBtn(labeled: true), _trailerBtn(ids, labeled: true)],
+          ),
+        ),
       );
     }
     final vid = ids.imdb ?? item.id;
@@ -453,6 +506,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
           ),
           const SizedBox(width: 8),
           _watchBtn(labeled: false),
+          const SizedBox(width: 8),
+          _trailerBtn(ids, labeled: false),
           const SizedBox(width: 8),
           IconButton.filledTonal(
             tooltip: 'تنزيل',
@@ -658,6 +713,140 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
+  // ---------- الممثلين والأجزاء المرتبطة ----------
+
+  Widget _sectionTitle(String text) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text(
+          text,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+        ),
+      );
+
+  void _openPerson(CastMember c) => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => PersonScreen(id: c.id, name: c.name, profile: c.profile)),
+      );
+
+  Widget _castTile(CastMember c) => FocusCard(
+        onTap: () => _openPerson(c),
+        child: SizedBox(
+          width: 88,
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Column(
+              children: [
+                ClipOval(
+                  child: SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: c.profile != null
+                        ? CachedNetworkImage(
+                            imageUrl: c.profile!,
+                            fit: BoxFit.cover,
+                            errorWidget: (_, __, ___) => _faceFallback(),
+                          )
+                        : _faceFallback(),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  c.name,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                if (c.character != null)
+                  Text(
+                    c.character!,
+                    maxLines: 1,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: Colors.white54),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+  Widget _faceFallback() => Container(
+        color: Colors.grey.shade900,
+        child: const Icon(Icons.person, color: Colors.white38, size: 36),
+      );
+
+  Widget _castSection() {
+    final f = _cast;
+    if (f == null) return const SizedBox.shrink();
+    return FutureBuilder<List<CastMember>>(
+      future: f,
+      builder: (context, s) {
+        if (s.connectionState != ConnectionState.done) {
+          return const Padding(
+            padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: SkeletonBox(height: 110, radius: 12),
+          );
+        }
+        final cast = s.data ?? const <CastMember>[];
+        if (cast.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle('طاقم التمثيل'),
+            SizedBox(
+              height: 148,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                itemCount: cast.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 6),
+                itemBuilder: (_, i) => _castTile(cast[i]),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// كل أجزاء السلسلة (للأفلام فقط). الجزء المعروض حالياً يظهر باهتاً.
+  Widget _collectionSection(_Ids ids) {
+    final f = _collection;
+    if (f == null) return const SizedBox.shrink();
+    final currentId = ids.tmdb ?? (item.isTmdb ? item.id : null);
+    return FutureBuilder<MovieCollection?>(
+      future: f,
+      builder: (context, s) {
+        final c = s.data;
+        if (s.connectionState != ConnectionState.done || c == null || c.parts.length < 2) {
+          return const SizedBox.shrink();
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionTitle('${c.name} • ${c.parts.length} أجزاء'),
+            SizedBox(
+              height: posterRowHeight(context),
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                itemCount: c.parts.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, i) {
+                  final p = c.parts[i];
+                  final isCurrent = p.id == currentId;
+                  final card = PosterCard(item: p);
+                  return isCurrent ? Opacity(opacity: 0.45, child: IgnorePointer(child: card)) : card;
+                },
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _actions(_Ids ids) {
     final baseId = ids.imdb ?? item.id;
     return ValueListenableBuilder<Box>(
@@ -675,6 +864,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
           children: [
             if (resume != null) _resumeBanner(resume),
             _buttons(ids),
+            _castSection(),
+            if (!isSeries) _collectionSection(ids),
             if (isSeries) _episodesSection(ids, resume),
           ],
         );

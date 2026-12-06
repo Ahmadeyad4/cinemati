@@ -110,3 +110,37 @@ class SubtitleItem {
     return '$n • $addon';
   }
 }
+
+/// سلسلة أفلام (أجزاء مرتبطة) من TMDB
+class MovieCollection {
+  final String name;
+  final List<MetaItem> parts; // مرتبة حسب تاريخ الإصدار
+  const MovieCollection({required this.name, required this.parts});
+}
+
+/// ممثل ضمن طاقم فيلم/مسلسل
+class CastMember {
+  final String id;
+  final String name;
+  final String? character;
+  final String? profile;
+  const CastMember({required this.id, required this.name, this.character, this.profile});
+}
+
+/// بيانات ممثل (صفحة الممثل)
+class PersonInfo {
+  final String id;
+  final String name;
+  final String? profile;
+  final String? biography;
+  final String? birthday;
+  final String? place;
+  const PersonInfo({required this.id, required this.name, this.profile, this.biography, this.birthday, this.place});
+}
+
+/// أعمال الممثل مقسّمة إلى أفلام ومسلسلات
+class PersonCredits {
+  final List<MetaItem> movies;
+  final List<MetaItem> series;
+  const PersonCredits({this.movies = const [], this.series = const []});
+}

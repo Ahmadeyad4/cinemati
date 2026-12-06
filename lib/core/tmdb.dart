@@ -124,6 +124,162 @@ class Tmdb {
     }
   }
 
+  // ---------- الأجزاء المرتبطة والممثلين ----------
+
+  static const _imgFace = 'https://image.tmdb.org/t/p/w185';
+
+  /// أجزاء الفيلم (السلسلة التي ينتمي لها). null لو الفيلم مو ضمن سلسلة.
+  static Future<MovieCollection?> collectionOf(String tmdbId) async {
+    try {
+      final j = await _get('/movie/$tmdbId');
+      final c = j['belongs_to_collection'];
+      if (c is! Map) return null;
+      final cj = await _get('/collection/${c['id']}');
+      final raw = [for (final x in (cj['parts'] as List? ?? const [])) x as Map<String, dynamic>];
+      // الأقدم أولاً، والبدون تاريخ بالآخر
+      raw.sort((a, b) {
+        final da = (a['release_date'] ?? '').toString();
+        final db = (b['release_date'] ?? '').toString();
+        if (da.isEmpty && db.isEmpty) return 0;
+        if (da.isEmpty) return 1;
+        if (db.isEmpty) return -1;
+        return da.compareTo(db);
+      });
+      final parts = [for (final x in raw) _fromJson(x, 'movie')];
+      if (parts.isEmpty) return null;
+      return MovieCollection(name: (cj['name'] ?? c['name'] ?? '').toString(), parts: parts);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// طاقم التمثيل (أول 20). للمسلسلات نستخدم aggregate_credits ليشمل كل المواسم.
+  static Future<List<CastMember>> cast(String tmdbId, String type) async {
+    try {
+      final isTv = type == 'series';
+      final j = await _get(isTv ? '/tv/$tmdbId/aggregate_credits' : '/movie/$tmdbId/credits');
+      final out = <CastMember>[];
+      for (final x in (j['cast'] as List? ?? const [])) {
+        final m = x as Map<String, dynamic>;
+        String? ch = m['character']?.toString();
+        if ((ch == null || ch.isEmpty) && m['roles'] is List && (m['roles'] as List).isNotEmpty) {
+          ch = ((m['roles'] as List).first as Map)['character']?.toString();
+        }
+        out.add(CastMember(
+          id: m['id'].toString(),
+          name: (m['name'] ?? '').toString(),
+          character: (ch == null || ch.isEmpty) ? null : ch,
+          profile: m['profile_path'] != null ? '$_imgFace${m['profile_path']}' : null,
+        ));
+        if (out.length >= 20) break;
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// معلومات الممثل. السيرة بالعربي، وإذا فاضية نرجع للإنكليزي.
+  static Future<PersonInfo> person(String id) async {
+    final j = await _get('/person/$id');
+    var bio = (j['biography'] ?? '').toString().trim();
+    if (bio.isEmpty) {
+      try {
+        final e = await _get('/person/$id', {'language': 'en-US'});
+        bio = (e['biography'] ?? '').toString().trim();
+      } catch (_) {}
+    }
+    final bd = (j['birthday'] ?? '').toString();
+    final pl = (j['place_of_birth'] ?? '').toString();
+    return PersonInfo(
+      id: id,
+      name: (j['name'] ?? '').toString(),
+      profile: j['profile_path'] != null ? 'https://image.tmdb.org/t/p/w500${j['profile_path']}' : null,
+      biography: bio.isEmpty ? null : bio,
+      birthday: bd.isEmpty ? null : bd,
+      place: pl.isEmpty ? null : pl,
+    );
+  }
+
+  /// كل أفلام ومسلسلات الممثل (تمثيل فقط)، الأشهر أولاً.
+  /// نستبعد البرامج الحوارية والإخبارية (ظهور بصفة ضيف).
+  static Future<PersonCredits> personCredits(String id) async {
+    final j = await _get('/person/$id/combined_credits');
+    final seen = <String>{};
+    final entries = <Map<String, dynamic>>[];
+    for (final x in (j['cast'] as List? ?? const [])) {
+      final m = x as Map<String, dynamic>;
+      final mt = m['media_type'];
+      if (mt != 'movie' && mt != 'tv') continue;
+      final genres = (m['genre_ids'] as List?) ?? const [];
+      if (genres.contains(10767) || genres.contains(10763)) continue; // talk / news
+      if (!seen.add('$mt:${m['id']}')) continue;
+      entries.add(m);
+    }
+    entries.sort((a, b) {
+      final pa = (a['popularity'] as num?)?.toDouble() ?? 0;
+      final pb = (b['popularity'] as num?)?.toDouble() ?? 0;
+      return pb.compareTo(pa);
+    });
+    final movies = <MetaItem>[];
+    final series = <MetaItem>[];
+    for (final m in entries) {
+      if (m['media_type'] == 'tv') {
+        series.add(_fromJson(m, 'tv'));
+      } else {
+        movies.add(_fromJson(m, 'movie'));
+      }
+    }
+    return PersonCredits(movies: movies, series: series);
+  }
+
+  /// بحث عن ممثلين بالاسم (عربي أو إنكليزي). نخزّن بالحقل character أشهر أعمالهم.
+  static Future<List<CastMember>> searchPeople(String query) async {
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final j = await _get('/search/person', {'query': q, 'include_adult': 'false'});
+    final out = <CastMember>[];
+    for (final x in (j['results'] as List? ?? const [])) {
+      final m = x as Map<String, dynamic>;
+      // نكتفي بأهل التمثيل (نستبعد المخرجين والمصورين.. إلخ)
+      if (m['known_for_department'] != 'Acting') continue;
+      final known = [
+        for (final k in (m['known_for'] as List? ?? const []))
+          if (k is Map && (k['title'] ?? k['name']) != null) (k['title'] ?? k['name']).toString()
+      ].take(2).join('، ');
+      out.add(CastMember(
+        id: m['id'].toString(),
+        name: (m['name'] ?? '').toString(),
+        character: known.isEmpty ? null : known,
+        profile: m['profile_path'] != null ? '$_imgFace${m['profile_path']}' : null,
+      ));
+      if (out.length >= 12) break;
+    }
+    return out;
+  }
+
+  /// رابط الإعلان التشويقي على يوتيوب (الرسمي أولاً). null لو ما في.
+  static Future<String?> trailerUrl(String tmdbId, String type) async {
+    final t = type == 'series' ? 'tv' : 'movie';
+    // الفيديوهات غالباً متوفرة بالإنكليزي فقط، فنطلب أكثر من لغة
+    final j = await _get('/$t/$tmdbId/videos', {'language': 'en-US', 'include_video_language': 'en,ar,null'});
+    final vids = [
+      for (final v in (j['results'] as List? ?? const []))
+        if (v is Map && v['site'] == 'YouTube' && v['key'] != null) v
+    ];
+    Map? pick(bool Function(Map) test) {
+      for (final v in vids) {
+        if (test(v)) return v;
+      }
+      return null;
+    }
+
+    final v = pick((v) => v['type'] == 'Trailer' && v['official'] == true) ??
+        pick((v) => v['type'] == 'Trailer') ??
+        pick((v) => v['type'] == 'Teaser');
+    return v == null ? null : 'https://www.youtube.com/watch?v=${v['key']}';
+  }
+
   static Future<List<SeasonInfo>> seasons(String tmdbId) async {
     final j = await _get('/tv/$tmdbId');
     return [
