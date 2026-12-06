@@ -1,13 +1,20 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import '../core/models.dart';
+import '../core/progress_store.dart';
 import '../core/season_download.dart';
 import '../core/tmdb.dart';
 import '../core/watchlist_store.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import '../widgets/continue_row.dart';
+import '../widgets/shimmer.dart';
 import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
 import 'streams_screen.dart';
+
+const _bg = Color(0xFF0B0B10);
+const _card = Color(0xFF14141B);
+const _expandedHeight = 300.0;
 
 class _Ids {
   final String? imdb;
@@ -25,6 +32,10 @@ class DetailsScreen extends StatefulWidget {
 
 class _DetailsScreenState extends State<DetailsScreen> {
   late final Future<_Ids> _ids;
+  final _extra = ValueNotifier<TmdbExtra?>(null);
+  final _scroll = ScrollController();
+  final _titleOpacity = ValueNotifier<double>(0);
+  double _collapseAt = _expandedHeight - kToolbarHeight - 24;
   List<SeasonInfo> _seasons = [];
   int? _season;
   Future<List<Episode>>? _episodes;
@@ -36,6 +47,17 @@ class _DetailsScreenState extends State<DetailsScreen> {
   void initState() {
     super.initState();
     _ids = _resolve();
+    _scroll.addListener(() {
+      _titleOpacity.value = ((_scroll.offset - (_collapseAt - 60)) / 60).clamp(0.0, 1.0);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    _titleOpacity.dispose();
+    _extra.dispose();
+    super.dispose();
   }
 
   /// نجيب معرّفي IMDb و TMDB مهما كان مصدر العنصر (TMDB أو كتالوج إضافة)
@@ -49,6 +71,12 @@ class _DetailsScreenState extends State<DetailsScreen> {
       imdb = item.id;
       tmdb = await Tmdb.findByImdb(item.id, item.type);
     }
+    if (tmdb != null) {
+      // التقييم والتصنيفات اختيارية: ما ننتظرها
+      Tmdb.extra(tmdb, item.type).then((e) {
+        if (mounted) _extra.value = e;
+      });
+    }
     if (isSeries && tmdb != null) {
       _seasons = await Tmdb.seasons(tmdb);
       if (_seasons.isNotEmpty) {
@@ -59,11 +87,40 @@ class _DetailsScreenState extends State<DetailsScreen> {
     return _Ids(imdb, tmdb);
   }
 
-  void _openStreams(String type, String videoId, String title) {
+  void _openStreams(String type, String videoId, String title, {bool download = false}) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => StreamsScreen(title: title, type: type, videoId: videoId, poster: item.poster)),
+      MaterialPageRoute(
+        builder: (_) => StreamsScreen(
+          title: title,
+          type: type,
+          videoId: videoId,
+          poster: item.poster,
+          downloadMode: download,
+        ),
+      ),
     );
+  }
+
+  void _openEpisode(_Ids ids, Episode ep, {bool download = false}) {
+    final imdb = ids.imdb;
+    if (imdb == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ما لقيت معرّف IMDb لهذا المسلسل')),
+      );
+      return;
+    }
+    _openStreams('series', '$imdb:${ep.season}:${ep.number}', '${item.name} S${ep.season}E${ep.number}',
+        download: download);
+  }
+
+  Future<void> _toggleList() async {
+    final added = await WatchlistStore.toggle(item);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(added ? 'أضيف إلى قائمتي' : 'أزيل من قائمتي'),
+      duration: const Duration(seconds: 1),
+    ));
   }
 
   /// تنزيل كل حلقات الموسم المعروض: نختار الجودة، ثم نبحث عن مصدر لكل حلقة ونبدأ التنزيل
@@ -160,17 +217,235 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _actions(_Ids ids) {
-    if (!isSeries) {
-      return Padding(
-        padding: const EdgeInsets.all(16),
-        child: FilledButton.icon(
-          icon: const Icon(Icons.play_arrow),
-          label: const Text('تشغيل'),
-          onPressed: () => _openStreams('movie', ids.imdb ?? item.id, item.name),
+  // ---------- الواجهة ----------
+
+  Widget _chip(String text, {IconData? icon, Color? iconColor}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(8)),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[Icon(icon, size: 14, color: iconColor ?? Colors.white70), const SizedBox(width: 4)],
+            Text(text, style: const TextStyle(fontSize: 12)),
+          ],
         ),
       );
+
+  Widget _meta() {
+    return ValueListenableBuilder<TmdbExtra?>(
+      valueListenable: _extra,
+      builder: (_, e, __) {
+        final rt = e?.runtime;
+        final runtime = rt == null ? null : (rt >= 60 ? '${rt ~/ 60}س ${rt % 60}د' : '${rt}د');
+        return Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            if (item.year != null) _chip(item.year!),
+            _chip(isSeries ? 'مسلسل' : 'فيلم'),
+            if (e?.rating != null) _chip(e!.rating!.toStringAsFixed(1), icon: Icons.star_rounded, iconColor: Colors.amber),
+            if (runtime != null) _chip(runtime, icon: Icons.schedule),
+            for (final g in (e?.genres ?? const <String>[]).take(3)) _chip(g),
+          ],
+        );
+      },
+    );
+  }
+
+  String _epLabel(String videoId) {
+    final p = videoId.split(':');
+    return p.length == 3 ? 'الموسم ${p[1]} • الحلقة ${p[2]}' : 'تابع من حيث وقفت';
+  }
+
+  Widget _resumeBanner(WatchEntry e) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+      child: Material(
+        color: _card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: scheme.primary.withOpacity(0.5)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => openWatchEntry(context, e),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.play_circle_fill, size: 34, color: scheme.primary),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('تابع المشاهدة', style: TextStyle(fontWeight: FontWeight.bold)),
+                          Text(
+                            '${_epLabel(e.videoId)} • ${(e.fraction * 100).round()}%',
+                            style: const TextStyle(fontSize: 12, color: Colors.white60),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(value: e.fraction, minHeight: 4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _watchBtn({required bool labeled}) => ValueListenableBuilder<Box>(
+        valueListenable: WatchlistStore.box.listenable(),
+        builder: (_, __, ___) {
+          final saved = WatchlistStore.contains(item);
+          final icon = Icon(saved ? Icons.bookmark : Icons.bookmark_add_outlined);
+          if (labeled) {
+            return FilledButton.tonalIcon(
+              icon: icon,
+              label: Text(saved ? 'في قائمتي' : 'أضف لقائمتي'),
+              onPressed: _toggleList,
+            );
+          }
+          return IconButton.filledTonal(
+            tooltip: saved ? 'إزالة من قائمتي' : 'أريد مشاهدته',
+            icon: icon,
+            onPressed: _toggleList,
+          );
+        },
+      );
+
+  Widget _buttons(_Ids ids) {
+    if (isSeries) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Align(alignment: AlignmentDirectional.centerStart, child: _watchBtn(labeled: true)),
+      );
     }
+    final vid = ids.imdb ?? item.id;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+              icon: const Icon(Icons.play_arrow),
+              label: const Text('تشغيل'),
+              onPressed: () => _openStreams('movie', vid, item.name),
+            ),
+          ),
+          const SizedBox(width: 8),
+          _watchBtn(labeled: false),
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: 'تنزيل',
+            icon: const Icon(Icons.download),
+            onPressed: () => _openStreams('movie', vid, item.name, download: true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _episodeTile(_Ids ids, Episode ep, WatchEntry? resume) {
+    final scheme = Theme.of(context).colorScheme;
+    final vid = ids.imdb == null ? null : '${ids.imdb}:${ep.season}:${ep.number}';
+    final isCur = resume != null && vid != null && resume.videoId == vid;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Material(
+        color: _card,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: isCur ? BorderSide(color: scheme.primary, width: 1.5) : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openEpisode(ids, ep),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 120,
+                  height: 68,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        ep.still != null
+                            ? CachedNetworkImage(imageUrl: ep.still!, fit: BoxFit.cover)
+                            : Container(color: Colors.grey.shade900, child: const Icon(Icons.tv)),
+                        const Center(child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 30)),
+                        if (isCur)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: LinearProgressIndicator(value: resume!.fraction, minHeight: 3),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${ep.number}. ${ep.name}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      if (ep.overview?.isNotEmpty == true)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            ep.overview!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: Colors.white60),
+                          ),
+                        ),
+                      if (isCur)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'متابعة • ${(resume!.fraction * 100).round()}%',
+                            style: TextStyle(fontSize: 12, color: scheme.primary, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'تنزيل الحلقة',
+                  icon: const Icon(Icons.download_outlined),
+                  onPressed: () => _openEpisode(ids, ep, download: true),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _episodesSection(_Ids ids, WatchEntry? resume) {
     if (ids.tmdb == null || _seasons.isEmpty) {
       return const Padding(
         padding: EdgeInsets.all(16),
@@ -204,7 +479,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
           future: _episodes,
           builder: (context, s) {
             if (s.connectionState != ConnectionState.done) {
-              return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
+              return Column(
+                children: [
+                  for (var i = 0; i < 3; i++)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      child: SkeletonBox(height: 84, radius: 12),
+                    ),
+                ],
+              );
             }
             if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('تعذر التحميل: ${s.error}'));
             final eps = s.data ?? const <Episode>[];
@@ -212,40 +495,23 @@ class _DetailsScreenState extends State<DetailsScreen> {
               children: [
                 if (eps.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: OutlinedButton.icon(
-                        icon: const Icon(Icons.download),
-                        label: const Text('تنزيل كل الحلقات'),
-                        onPressed: () => _downloadSeason(ids, eps),
-                      ),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                    child: Row(
+                      children: [
+                        Text(
+                          'الحلقات (${eps.length})',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const Spacer(),
+                        TextButton.icon(
+                          icon: const Icon(Icons.download, size: 18),
+                          label: const Text('تنزيل الكل'),
+                          onPressed: () => _downloadSeason(ids, eps),
+                        ),
+                      ],
                     ),
                   ),
-                for (final ep in eps)
-                  ListTile(
-                    leading: ep.still != null
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(6),
-                            child: CachedNetworkImage(imageUrl: ep.still!, width: 96, height: 54, fit: BoxFit.cover),
-                          )
-                        : const Icon(Icons.tv),
-                    title: Text('${ep.number}. ${ep.name}'),
-                    subtitle: ep.overview?.isNotEmpty == true
-                        ? Text(ep.overview!, maxLines: 2, overflow: TextOverflow.ellipsis)
-                        : null,
-                    onTap: () {
-                      final imdb = ids.imdb;
-                      if (imdb == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('ما لقيت معرّف IMDb لهذا المسلسل')),
-                        );
-                        return;
-                      }
-                      _openStreams('series', '$imdb:${ep.season}:${ep.number}',
-                          '${item.name} S${ep.season}E${ep.number}');
-                    },
-                  ),
+                for (final ep in eps) _episodeTile(ids, ep, resume),
               ],
             );
           },
@@ -254,64 +520,150 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
+  Widget _actions(_Ids ids) {
+    final baseId = ids.imdb ?? item.id;
+    return ValueListenableBuilder<Box>(
+      valueListenable: ProgressStore.watchingBox.listenable(),
+      builder: (context, _, __) {
+        WatchEntry? resume;
+        for (final e in ProgressStore.watching()) {
+          if (e.videoId.split(':').first == baseId) {
+            resume = e;
+            break;
+          }
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (resume != null) _resumeBanner(resume),
+            _buttons(ids),
+            if (isSeries) _episodesSection(ids, resume),
+          ],
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    _collapseAt = _expandedHeight - kToolbarHeight - MediaQuery.of(context).padding.top;
     final img = item.background ?? item.poster;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(item.name),
-        actions: [
-          ValueListenableBuilder<Box>(
-            valueListenable: WatchlistStore.box.listenable(),
-            builder: (_, __, ___) {
-              final saved = WatchlistStore.contains(item);
-              return IconButton(
-                tooltip: saved ? 'إزالة من قائمتي' : 'أريد مشاهدته',
-                icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border),
-                onPressed: () async {
-                  final added = await WatchlistStore.toggle(item);
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                    content: Text(added ? 'أضيف إلى قائمتي' : 'أزيل من قائمتي'),
-                    duration: const Duration(seconds: 1),
-                  ));
-                },
-              );
-            },
-          ),
-        ],
-      ),
-      body: ListView(
-        children: [
-          if (img != null)
-            AspectRatio(
-              aspectRatio: 16 / 9,
-              child: CachedNetworkImage(imageUrl: img, fit: BoxFit.cover),
+      body: CustomScrollView(
+        controller: _scroll,
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            expandedHeight: _expandedHeight,
+            backgroundColor: _bg,
+            surfaceTintColor: Colors.transparent,
+            title: ValueListenableBuilder<double>(
+              valueListenable: _titleOpacity,
+              builder: (_, o, __) => Opacity(
+                opacity: o,
+                child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
             ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(item.name, style: Theme.of(context).textTheme.headlineSmall),
-                if (item.year != null) Text(item.year!),
-                const SizedBox(height: 8),
-                if (item.description?.isNotEmpty == true) Text(item.description!),
-              ],
+            flexibleSpace: FlexibleSpaceBar(
+              collapseMode: CollapseMode.parallax,
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (img != null)
+                    CachedNetworkImage(imageUrl: img, fit: BoxFit.cover, alignment: Alignment.topCenter)
+                  else
+                    Container(color: Colors.grey.shade900),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.black54, Colors.transparent, Colors.transparent, _bg],
+                        stops: [0.0, 0.3, 0.6, 1.0],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-          FutureBuilder<_Ids>(
-            future: _ids,
-            builder: (context, s) {
-              if (s.connectionState != ConnectionState.done) {
-                return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
-              }
-              if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('تعذر التحميل: ${s.error}'));
-              return _actions(s.data!);
-            },
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.name,
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 10),
+                  _meta(),
+                  if (item.description?.isNotEmpty == true) ...[
+                    const SizedBox(height: 12),
+                    _ExpandableText(item.description!),
+                  ],
+                ],
+              ),
+            ),
           ),
+          SliverToBoxAdapter(
+            child: FutureBuilder<_Ids>(
+              future: _ids,
+              builder: (context, s) {
+                if (s.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: SkeletonBox(height: 48, radius: 24),
+                  );
+                }
+                if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('تعذر التحميل: ${s.error}'));
+                return _actions(s.data!);
+              },
+            ),
+          ),
+          const SliverToBoxAdapter(child: SizedBox(height: 32)),
         ],
       ),
+    );
+  }
+}
+
+/// وصف يُقصّ بعد 4 أسطر مع زر «المزيد»
+class _ExpandableText extends StatefulWidget {
+  final String text;
+  const _ExpandableText(this.text);
+
+  @override
+  State<_ExpandableText> createState() => _ExpandableTextState();
+}
+
+class _ExpandableTextState extends State<_ExpandableText> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final long = widget.text.length > 160;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          alignment: Alignment.topCenter,
+          child: Text(
+            widget.text,
+            maxLines: _open ? null : 4,
+            overflow: _open ? TextOverflow.visible : TextOverflow.ellipsis,
+            style: const TextStyle(height: 1.5, color: Colors.white70),
+          ),
+        ),
+        if (long)
+          TextButton(
+            style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(0, 32)),
+            onPressed: () => setState(() => _open = !_open),
+            child: Text(_open ? 'أقل' : 'المزيد'),
+          ),
+      ],
     );
   }
 }
