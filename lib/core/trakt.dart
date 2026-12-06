@@ -28,6 +28,21 @@ class TraktStore {
   static String get impPhotoPath => _box.get('impPhotoPath', defaultValue: '') as String;
   static Future<void> setImpPhotoPath(String v) => _box.put('impPhotoPath', v);
 
+  /// القوائم المخصصة اللي تظهر بالشاشة الرئيسية (ids)، وصف ترشيحات Trakt
+  static List<int> get homeLists {
+    try {
+      final r = getRaw('homeLists');
+      if (r.isEmpty) return [];
+      return [for (final e in (jsonDecode(r) as List)) (e as num).toInt()];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> setHomeLists(List<int> v) => putRaw('homeLists', jsonEncode(v));
+  static bool get homeRecs => _box.get('homeRecs', defaultValue: false) as bool;
+  static Future<void> setHomeRecs(bool v) => _box.put('homeRecs', v);
+
   /// تخزين نصوص خام (كاش المشاهدة وطابور الإرسال). تنمسح كلها عند تسجيل الخروج.
   static String getRaw(String k) => _box.get(k, defaultValue: '') as String;
   static Future<void> putRaw(String k, String v) => _box.put(k, v);
@@ -321,6 +336,25 @@ class Trakt {
 
   static Future<List<TraktEntry>> listItems(int listId) async =>
       _entries(await _api('GET', '/users/me/lists/$listId/items?extended=min'));
+
+  /// ترشيحات Trakt الشخصية. type: movie | series
+  static Future<List<TraktEntry>> recommendations(String type) async {
+    final data = await _api('GET', '/recommendations/${type == 'series' ? 'shows' : 'movies'}?limit=20') as List? ?? const [];
+    final out = <TraktEntry>[];
+    for (final m in data) {
+      if (m is! Map) continue;
+      final ids = (m['ids'] as Map?) ?? const {};
+      out.add(TraktEntry(
+        type,
+        (m['title'] ?? '').toString(),
+        (m['year'] as num?)?.toInt(),
+        (ids['tmdb'] as num?)?.toInt(),
+        ids['imdb'] as String?,
+        0,
+      ));
+    }
+    return out;
+  }
 
   static Future<void> addToList(int listId, MetaItem i) async {
     final b = _body([i]);
