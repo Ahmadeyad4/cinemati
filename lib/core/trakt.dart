@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:http/http.dart' as http;
 import 'models.dart';
@@ -8,13 +9,70 @@ import 'models.dart';
 class TraktStore {
   static late Box _box;
 
+  /// التوكنات (حسّاسة) تُخزَّن مشفّرة بـ Android Keystore عبر flutter_secure_storage،
+  /// وتُحمَّل مرة وحدة بالذاكرة عند التشغيل حتى تبقى القراءة المتزامنة (getter) كما هي.
+  /// باقي البيانات (قوائم، كاش، إعدادات) تبقى بـ Hive لأنها غير حسّاسة.
+  static const _secure = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+  static const _kAccess = 'trakt_access';
+  static const _kRefresh = 'trakt_refresh';
+  static const _kExpires = 'trakt_expires_at';
+
+  static String _access = '';
+  static String _refresh = '';
+  static int _expiresAt = 0;
+
   static Future<void> init() async {
     _box = await Hive.openBox('trakt');
+    await _loadSecure();
+    await _migrateFromHive();
   }
 
-  static String get accessToken => _box.get('access', defaultValue: '') as String;
-  static String get refreshToken => _box.get('refresh', defaultValue: '') as String;
-  static int get expiresAt => (_box.get('expiresAt', defaultValue: 0) as num).toInt();
+  static Future<void> _loadSecure() async {
+    try {
+      _access = await _secure.read(key: _kAccess) ?? '';
+      _refresh = await _secure.read(key: _kRefresh) ?? '';
+      _expiresAt = int.tryParse(await _secure.read(key: _kExpires) ?? '') ?? 0;
+    } catch (_) {
+      // مفتاح التشفير تالف أو غير متاح (مثلاً بعد استعادة نسخة احتياطية على جهاز جديد):
+      // نمسح المخزن التالف ونطلب تسجيل دخول جديد بدل ما يسكّر التطبيق.
+      _access = '';
+      _refresh = '';
+      _expiresAt = 0;
+      try {
+        await _secure.deleteAll();
+      } catch (_) {}
+    }
+  }
+
+  /// ترحيل لمرة وحدة: التوكنات القديمة كانت نصاً صريحاً بـ Hive، ننقلها للتخزين المشفّر ونمسحها.
+  /// ما نمسحها من Hive إلا بعد ما نتأكد أن الكتابة بالمخزن المشفّر نجحت.
+  static Future<void> _migrateFromHive() async {
+    final oldAccess = _box.get('access') as String?;
+    if (oldAccess == null) return;
+    if (_access.isEmpty && oldAccess.isNotEmpty) {
+      final oldRefresh = (_box.get('refresh') as String?) ?? '';
+      final oldExp = ((_box.get('expiresAt') as num?) ?? 0).toInt();
+      try {
+        await _secure.write(key: _kAccess, value: oldAccess);
+        await _secure.write(key: _kRefresh, value: oldRefresh);
+        await _secure.write(key: _kExpires, value: '$oldExp');
+        _access = oldAccess;
+        _refresh = oldRefresh;
+        _expiresAt = oldExp;
+      } catch (_) {
+        return; // فشل: نترك النسخة القديمة ونعيد المحاولة بالتشغيل الجاي
+      }
+    }
+    await _box.delete('access');
+    await _box.delete('refresh');
+    await _box.delete('expiresAt');
+  }
+
+  static String get accessToken => _access;
+  static String get refreshToken => _refresh;
+  static int get expiresAt => _expiresAt;
   static String get username => _box.get('user', defaultValue: '') as String;
   static int get lastSync => (_box.get('lastSync', defaultValue: 0) as num).toInt();
   static Future<void> setLastSync(int v) => _box.put('lastSync', v);
@@ -56,12 +114,28 @@ class TraktStore {
   static Future<void> saveTokens(Map j) async {
     final created = (j['created_at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final ttl = (j['expires_in'] as num?)?.toInt() ?? 7776000;
-    await _box.put('access', j['access_token'] as String);
-    await _box.put('refresh', j['refresh_token'] as String);
-    await _box.put('expiresAt', (created + ttl) * 1000);
+    // الذاكرة أولاً: الجلسة الحالية تشتغل حتى لو فشلت الكتابة المشفّرة
+    _access = j['access_token'] as String;
+    _refresh = j['refresh_token'] as String;
+    _expiresAt = (created + ttl) * 1000;
+    try {
+      await _secure.write(key: _kAccess, value: _access);
+      await _secure.write(key: _kRefresh, value: _refresh);
+      await _secure.write(key: _kExpires, value: '$_expiresAt');
+    } catch (_) {}
   }
 
-  static Future<void> clear() => _box.clear();
+  static Future<void> clear() async {
+    _access = '';
+    _refresh = '';
+    _expiresAt = 0;
+    try {
+      await _secure.delete(key: _kAccess);
+      await _secure.delete(key: _kRefresh);
+      await _secure.delete(key: _kExpires);
+    } catch (_) {}
+    await _box.clear();
+  }
 }
 
 class DeviceCode {
