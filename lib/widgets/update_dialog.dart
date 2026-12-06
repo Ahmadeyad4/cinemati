@@ -64,27 +64,49 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
 }
 
 Future<void> _runInstall(BuildContext context, UpdateInfo info) async {
-  final progress = ValueNotifier<double?>(null);
+  final dl = UpdateDownload(info);
   showDialog(
     context: context,
     barrierDismissible: false,
-    builder: (_) => AlertDialog(
-      title: const Text('جاري تحميل التحديث'),
-      content: ValueListenableBuilder<double?>(
-        valueListenable: progress,
-        builder: (_, p, __) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            LinearProgressIndicator(value: p),
-            const SizedBox(height: 12),
-            Text(p == null ? 'جاري البدء...' : '${(p * 100).round()}%'),
-          ],
+    builder: (_) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        title: const Text('تحميل التحديث'),
+        content: ValueListenableBuilder<double?>(
+          valueListenable: dl.progress,
+          builder: (_, p, __) => ValueListenableBuilder<String>(
+            valueListenable: dl.status,
+            builder: (_, st, __) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: p),
+                const SizedBox(height: 12),
+                Text(p == null ? st : '${(p * 100).round()}% • $st'),
+              ],
+            ),
+          ),
         ),
+        actions: [
+          TextButton(onPressed: dl.cancel, child: const Text('إيقاف')),
+          ValueListenableBuilder<bool>(
+            valueListenable: dl.paused,
+            builder: (_, paused, __) => FilledButton.icon(
+              onPressed: paused ? dl.resume : dl.pause,
+              icon: Icon(paused ? Icons.play_arrow : Icons.pause),
+              label: Text(paused ? 'استمرار' : 'إيقاف مؤقت'),
+            ),
+          ),
+        ],
       ),
     ),
   );
-  final err = await Updater.install(info, (p) => progress.value = p);
+  final err = await dl.run();
   if (!context.mounted) return;
   Navigator.pop(context); // يسكّر حوار التقدم
-  if (err != null) _snack(context, err);
+  if (err == 'cancelled') {
+    _snack(context, 'تم إيقاف التحميل. المرة الجاية يكمل من نفس المكان');
+  } else if (err != null) {
+    _snack(context, err);
+  }
 }
