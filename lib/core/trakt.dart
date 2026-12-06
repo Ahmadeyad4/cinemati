@@ -84,9 +84,18 @@ class TraktException implements Exception {
 class Trakt {
   static const clientId = String.fromEnvironment('TRAKT_CLIENT_ID');
   static const clientSecret = String.fromEnvironment('TRAKT_CLIENT_SECRET');
+  static const _redirectEnv = String.fromEnvironment('TRAKT_REDIRECT_URI');
   static const _base = 'https://api.trakt.tv';
 
-  static bool get configured => clientId.isNotEmpty && clientSecret.isNotEmpty;
+  /// كل مسارات OAuth (device, token, revoke) تروح لـ auth.trakt.tv، والباقي لـ api.trakt.tv
+  static const _authBase = 'https://auth.trakt.tv';
+
+  /// التطبيقات الجديدة على Trakt ما عندها Client Secret (PKCE فقط)، فيكفي الـ Client ID.
+  /// إذا التطبيق قديم وعنده secret نرسله، وإلا نتركه.
+  static bool get configured => clientId.isNotEmpty;
+
+  static String get _redirect => _redirectEnv.isEmpty ? 'urn:ietf:wg:oauth:2.0:oob' : _redirectEnv;
+  static Map<String, String> get _secretField => clientSecret.isEmpty ? const {} : {'client_secret': clientSecret};
   static bool get loggedIn => TraktStore.accessToken.isNotEmpty;
 
   static Map<String, String> _headers({bool auth = true}) => {
@@ -96,8 +105,9 @@ class Trakt {
         if (auth && loggedIn) 'Authorization': 'Bearer ${TraktStore.accessToken}',
       };
 
-  static Future<http.Response> _send(String method, String path, {Object? body, bool auth = true}) async {
-    final uri = Uri.parse('$_base$path');
+  static Future<http.Response> _send(String method, String path,
+      {Object? body, bool auth = true, bool oauthHost = false}) async {
+    final uri = Uri.parse('${oauthHost ? _authBase : _base}$path');
     final req = http.Request(method, uri)..headers.addAll(_headers(auth: auth));
     if (body != null) req.body = jsonEncode(body);
     final streamed = await req.send().timeout(const Duration(seconds: 20));
@@ -107,14 +117,14 @@ class Trakt {
   // ───────────── تسجيل الدخول (Device Code) ─────────────
 
   static Future<DeviceCode> startLogin() async {
-    if (!configured) throw TraktException('مفاتيح Trakt غير موجودة بالبناء');
-    final r = await _send('POST', '/oauth/device/code', body: {'client_id': clientId}, auth: false);
+    if (!configured) throw TraktException('مفتاح Trakt (TRAKT_CLIENT_ID) غير موجود بالبناء');
+    final r = await _send('POST', '/oauth/device/code', body: {'client_id': clientId}, auth: false, oauthHost: true);
     if (r.statusCode != 200) throw TraktException('Trakt ${r.statusCode}');
     final j = jsonDecode(r.body) as Map;
     return DeviceCode(
       j['device_code'] as String,
       j['user_code'] as String,
-      j['verification_url'] as String? ?? 'https://trakt.tv/activate',
+      j['verification_url'] as String? ?? 'https://auth.trakt.tv/activate',
       (j['expires_in'] as num).toInt(),
       (j['interval'] as num?)?.toInt() ?? 5,
     );
@@ -130,8 +140,9 @@ class Trakt {
       final r = await _send(
         'POST',
         '/oauth/device/token',
-        body: {'code': c.deviceCode, 'client_id': clientId, 'client_secret': clientSecret},
+        body: {'code': c.deviceCode, 'client_id': clientId, ..._secretField},
         auth: false,
+        oauthHost: true,
       );
       switch (r.statusCode) {
         case 200:
@@ -165,32 +176,42 @@ class Trakt {
     final t = TraktStore.accessToken;
     if (t.isNotEmpty) {
       try {
-        await _send('POST', '/oauth/revoke', body: {'token': t, 'client_id': clientId, 'client_secret': clientSecret}, auth: false);
+        await _send('POST', '/oauth/revoke',
+            body: {'token': t, 'client_id': clientId, ..._secretField}, auth: false, oauthHost: true);
       } catch (_) {}
     }
     await TraktStore.clear();
   }
 
-  static Future<void> _refreshIfNeeded() async {
-    if (!loggedIn) return;
+  static Future<void>? _refreshing;
+
+  /// Refresh token يستخدم مرة وحدة بس: لازم طلب تجديد واحد بنفس الوقت،
+  /// وإلا الطلب الثاني يفشل ويطلعنا من الحساب.
+  static Future<void> _refreshIfNeeded() {
+    if (!loggedIn) return Future.value();
     final soon = DateTime.now().millisecondsSinceEpoch + const Duration(days: 2).inMilliseconds;
-    if (TraktStore.expiresAt > soon) return;
+    if (TraktStore.expiresAt > soon) return Future.value();
+    return _refreshing ??= _doRefresh().whenComplete(() => _refreshing = null);
+  }
+
+  static Future<void> _doRefresh() async {
     final r = await _send(
       'POST',
       '/oauth/token',
       body: {
         'refresh_token': TraktStore.refreshToken,
         'client_id': clientId,
-        'client_secret': clientSecret,
-        'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob',
+        ..._secretField,
+        'redirect_uri': _redirect,
         'grant_type': 'refresh_token',
       },
       auth: false,
+      oauthHost: true,
     );
     if (r.statusCode == 200) {
       await TraktStore.saveTokens(jsonDecode(r.body) as Map);
     } else if (r.statusCode == 401 || r.statusCode == 400) {
-      await TraktStore.clear(); // انتهت الجلسة، لازم يسجل دخول من جديد
+      await TraktStore.clear(); // انتهت الجلسة (أو توكن قديم)، لازم يسجل دخول من جديد
       throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
     }
   }
