@@ -5,6 +5,7 @@ import 'models.dart';
 import 'settings_store.dart';
 import 'tmdb.dart';
 import 'trakt.dart';
+import 'trakt_history.dart';
 import 'watchlist_store.dart';
 
 /// مزامنة قائمتي مع Trakt بالاتجاهين
@@ -38,8 +39,8 @@ class TraktSync {
     return null;
   }
 
-  /// يسحب اسم وصورة حساب Trakt للحساب المحلي. ما يلمس اسم/صورة عدّلها المستخدم بنفسه:
-  /// يكتب فقط إذا الحقل فارغ، أو إذا هو نفس اللي سحبناه سابقاً من Trakt.
+  /// يسحب اسم وصورة حساب Trakt. طول ما أنت مسجّل دخول هذي هي هويتك بالتطبيق (انظر Account)،
+  /// وما نلمس الاسم والصورة المحلية حتى ترجع لك بعد الخروج.
   static Future<void> syncProfile() async {
     final u = await Trakt.profile();
     if (u == null) return;
@@ -47,20 +48,21 @@ class TraktSync {
     var name = ((u['name'] as String?) ?? '').trim();
     if (name.isEmpty) name = ((u['username'] as String?) ?? '').trim();
     if (name.length > 30) name = name.substring(0, 30);
-    if (name.isNotEmpty) {
-      final cur = SettingsStore.profileName;
-      if (cur.isEmpty || cur == TraktStore.impName) {
-        await SettingsStore.setProfileName(name);
-        await TraktStore.setImpName(name);
-      }
-    }
+    if (name.isNotEmpty) await TraktStore.setImpName(name);
 
     final url = (((u['images'] as Map?)?['avatar'] as Map?)?['full'] as String?) ?? '';
-    if (url.isEmpty) return;
-    final cur = SettingsStore.profilePhoto;
-    final mine = cur.isEmpty || cur == TraktStore.impPhotoPath;
-    final stale = url != TraktStore.impPhotoUrl || cur.isEmpty || !File(cur).existsSync();
-    if (!mine || !stale) return;
+    final old = TraktStore.impPhotoPath;
+
+    if (url.isEmpty) {
+      // ما عنده صورة على Trakt: نشيل القديمة ونرجع للمحلية
+      await _deleteImported(old);
+      await TraktStore.setImpPhotoPath('');
+      await TraktStore.setImpPhotoUrl('');
+      return;
+    }
+
+    final fresh = url == TraktStore.impPhotoUrl && old.isNotEmpty && File(old).existsSync();
+    if (fresh) return;
 
     final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
     if (r.statusCode != 200 || r.bodyBytes.isEmpty) return;
@@ -69,15 +71,17 @@ class TraktSync {
     final dst = '${docs.path}/profile_trakt_${DateTime.now().millisecondsSinceEpoch}.${m?.group(1) ?? 'jpg'}';
     await File(dst).writeAsBytes(r.bodyBytes);
 
-    final old = TraktStore.impPhotoPath;
-    await SettingsStore.setProfilePhoto(dst);
     await TraktStore.setImpPhotoPath(dst);
     await TraktStore.setImpPhotoUrl(url);
-    if (old.isNotEmpty && old != dst) {
-      try {
-        await File(old).delete();
-      } catch (_) {}
-    }
+    if (old != dst) await _deleteImported(old);
+  }
+
+  /// نحذف صورة Trakt القديمة، بس مو إذا هي نفسها صورة محلية محفوظة (نسخ قديمة من التطبيق كانت تنسخها لهناك)
+  static Future<void> _deleteImported(String path) async {
+    if (path.isEmpty || path == SettingsStore.profilePhoto) return;
+    try {
+      await File(path).delete();
+    } catch (_) {}
   }
 
   /// يرجع ملخص نصي. يرمي TraktException عند الفشل.
@@ -88,6 +92,9 @@ class TraktSync {
       try {
         await syncProfile();
       } catch (_) {} // الاسم والصورة اختياريين، ما نوقف المزامنة عليهم
+      try {
+        await TraktHistory.sync(); // المشاهَد + التقدّم من الأجهزة الثانية + الطابور
+      } catch (_) {} // اختياري أيضاً
       final remote = await Trakt.watchlist();
       final remoteKeys = {for (final e in remote) ...e.keys};
       final local = WatchlistStore.rawEntries();

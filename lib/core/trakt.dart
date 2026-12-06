@@ -28,6 +28,10 @@ class TraktStore {
   static String get impPhotoPath => _box.get('impPhotoPath', defaultValue: '') as String;
   static Future<void> setImpPhotoPath(String v) => _box.put('impPhotoPath', v);
 
+  /// تخزين نصوص خام (كاش المشاهدة وطابور الإرسال). تنمسح كلها عند تسجيل الخروج.
+  static String getRaw(String k) => _box.get(k, defaultValue: '') as String;
+  static Future<void> putRaw(String k, String v) => _box.put(k, v);
+
   static Future<void> saveTokens(Map j) async {
     final created = (j['created_at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final ttl = (j['expires_in'] as num?)?.toInt() ?? 7776000;
@@ -229,6 +233,10 @@ class Trakt {
     if (r.body.isEmpty) return null;
     return jsonDecode(utf8.decode(r.bodyBytes));
   }
+
+  /// طلبات عامة (تستخدمها مزامنة المشاهدة والـ scrobble)
+  static Future<dynamic> get(String path) => _api('GET', path);
+  static Future<dynamic> post(String path, Object body) => _api('POST', path, body: body);
 
   // ───────────── مساعدات المعرّفات ─────────────
 
