@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
 import '../core/models.dart';
+import '../core/trakt_history.dart';
 import '../screens/details_screen.dart';
 import 'focus_card.dart';
 import 'poster_metrics.dart';
@@ -122,6 +123,21 @@ class PosterCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  // ✓ للفيلم اللي شفته (من Trakt)
+                  ValueListenableBuilder<int>(
+                    valueListenable: TraktHistory.version,
+                    builder: (_, __, ___) => TraktHistory.isMovieWatched(item)
+                        ? PositionedDirectional(
+                            top: 6,
+                            end: 6,
+                            child: Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: const BoxDecoration(color: Color(0xFF2E7D32), shape: BoxShape.circle),
+                              child: const Icon(Icons.check, size: 13, color: Colors.white),
+                            ),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
                   // الشارة تتحدث لحالها لما ينزل شي أو ينحذف
                   AnimatedBuilder(
                     animation: DownloadManager.instance,
