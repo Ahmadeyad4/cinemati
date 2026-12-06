@@ -19,6 +19,7 @@ import '../core/auto_scan.dart';
 import '../core/scan_queue.dart';
 import '../core/subtitle_cues.dart';
 import '../core/subtitle_pick.dart';
+import 'streams_screen.dart';
 
 /// المشغّل. الريموت:
 /// OK = تشغيل/إيقاف | يمين/يسار = ±10 ثواني | فوق = الصوت والترجمة | تحت = إظهار/إخفاء الأزرار
@@ -107,6 +108,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _userPicked = false; // المستخدم اختار بنفسه: ما نغيّر
   String? _activeSubLabel;
   String? _activeExtUrl;
+
+  // ── سرعة التشغيل والإيماءات والحلقة التالية ──
+  double _rate = 1.0;
+  static const _rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  double _volume = 100; // صوت المشغّل 0..100
+  double _dim = 0; // تعتيم برمجي 0..0.8 (يقلّل السطوع فقط، لا يتجاوز سطوع النظام)
+  Offset _tapPos = Offset.zero;
+  bool _dragVolume = false; // السحب بالنصف الأيمن = صوت، الأيسر = سطوع
+  bool _nextDismissed = false;
 
   @override
   void initState() {
@@ -598,12 +608,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
-  void _seekBy(int seconds) {
+  void _seekBy(int seconds, {bool showControls = true}) {
     var target = _pos + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (_dur > Duration.zero && target > _dur) target = _dur;
     _player.seek(target);
-    _showControls();
+    if (showControls) _showControls();
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
@@ -1073,6 +1083,148 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _focus.requestFocus();
   }
 
+  // ───────────── سرعة التشغيل ─────────────
+
+  String _rateLabel(double r) => r == 1.0 ? 'عادية' : '${r}x';
+
+  void _setRate(double r) {
+    _player.setRate(r);
+    _set(() => _rate = r);
+    _toast('السرعة: ${_rateLabel(r)}', seconds: 1);
+  }
+
+  Future<void> _showSpeed() async {
+    await showDialog(
+      context: context,
+      builder: (ctx) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: SimpleDialog(
+          title: const Text('سرعة التشغيل'),
+          children: [
+            for (final r in _rates)
+              _subTile(_rateLabel(r), selected: _rate == r, onTap: () {
+                Navigator.pop(ctx);
+                _setRate(r);
+              }),
+          ],
+        ),
+      ),
+    );
+    _focus.requestFocus(); // نرجّع الريموت للمشغّل
+  }
+
+  // ───────────── الإيماءات ─────────────
+  // نقرتان: يمين/يسار الشاشة = ±10 ث، الوسط = تشغيل/إيقاف
+  // سحب عمودي: النصف الأيمن = الصوت، النصف الأيسر = السطوع
+
+  void _onDoubleTap() {
+    final w = MediaQuery.of(context).size.width;
+    final x = _tapPos.dx;
+    if (x < w * 0.4) {
+      _seekBy(-10, showControls: false);
+      _toast('−10 ث', seconds: 1);
+    } else if (x > w * 0.6) {
+      _seekBy(10, showControls: false);
+      _toast('+10 ث', seconds: 1);
+    } else {
+      _player.playOrPause();
+    }
+  }
+
+  void _onDragStart(DragStartDetails d) {
+    _dragVolume = d.globalPosition.dx > MediaQuery.of(context).size.width / 2;
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final h = MediaQuery.of(context).size.height;
+    final delta = -d.delta.dy / (h * 0.6); // سحب 60% من الارتفاع = المدى كاملاً
+    if (_dragVolume) {
+      _volume = (_volume + delta * 100).clamp(0.0, 100.0);
+      _player.setVolume(_volume);
+      _toast('الصوت: ${_volume.round()}%', seconds: 1);
+    } else {
+      final dim = (_dim - delta * 0.8).clamp(0.0, 0.8);
+      _set(() => _dim = dim);
+      _toast('السطوع: ${((1 - dim / 0.8) * 100).round()}%', seconds: 1);
+    }
+  }
+
+  // ───────────── الحلقة التالية ─────────────
+
+  /// معرّف الحلقة التالية (للمسلسلات فقط، الصيغة tt123:الموسم:الحلقة)
+  String? get _nextVideoId {
+    if (widget.type != 'series') return null;
+    final p = widget.videoId.split(':');
+    if (p.length != 3) return null;
+    final se = int.tryParse(p[1]), ep = int.tryParse(p[2]);
+    if (se == null || ep == null) return null;
+    return '${p[0]}:$se:${ep + 1}';
+  }
+
+  String get _nextTitle {
+    final re = RegExp(r'S(\d+)E(\d+)\s*$');
+    if (!re.hasMatch(widget.title)) return '${widget.title} • الحلقة التالية';
+    return widget.title.replaceFirstMapped(re, (m) => 'S${m[1]}E${int.parse(m[2]!) + 1}');
+  }
+
+  /// نعرض الاقتراح بآخر 40 ثانية من الحلقة (للمقاطع الأطول من 5 دقائق فقط)
+  bool get _showNext =>
+      _nextVideoId != null &&
+      !_nextDismissed &&
+      _dur.inSeconds > 300 &&
+      _pos > Duration.zero &&
+      (_dur - _pos).inSeconds <= 40;
+
+  /// يفتح مصادر الحلقة التالية مكان المشغّل (المصدر يختاره المستخدم كالعادة).
+  /// الحفظ وإرسال المشاهدة لـ Trakt يصيران بـ dispose عند الاستبدال.
+  void _openNext() {
+    final id = _nextVideoId;
+    if (id == null) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StreamsScreen(
+          title: _nextTitle,
+          type: widget.type,
+          videoId: id,
+          poster: widget.poster,
+        ),
+      ),
+    );
+  }
+
+  Widget _nextCard() => Material(
+        color: const Color(0xE6000000),
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(
+                tooltip: 'إخفاء',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () => setState(() => _nextDismissed = true),
+              ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('الحلقة التالية', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                  Text(_nextTitle, style: const TextStyle(fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                onPressed: _openNext,
+                icon: const Icon(Icons.skip_next),
+                label: const Text('المصادر'),
+              ),
+            ]),
+          ),
+        ),
+      );
+
   void _cycleFit() {
     final next = (_fitMode + 1) % _fits.length;
     SettingsStore.setVideoFit(next);
@@ -1112,6 +1264,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
               icon: Icon(SettingsStore.skipOn ? Icons.visibility_off : Icons.visibility),
               onPressed: _showSkipDialog,
             ),
+            if (_rate != 1.0)
+              Text(_rateLabel(_rate), style: const TextStyle(fontWeight: FontWeight.bold)),
+            IconButton(tooltip: 'سرعة التشغيل', icon: const Icon(Icons.speed), onPressed: _showSpeed),
             IconButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _showTracks),
           ]),
           Column(children: [
@@ -1176,6 +1331,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           child: GestureDetector(
             behavior: HitTestBehavior.opaque,
             onTap: () => _controls ? setState(() => _controls = false) : _showControls(),
+            onDoubleTapDown: (d) => _tapPos = d.globalPosition,
+            onDoubleTap: _onDoubleTap,
+            onVerticalDragStart: _onDragStart,
+            onVerticalDragUpdate: _onDragUpdate,
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -1189,6 +1348,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     subtitleViewConfiguration: const SubtitleViewConfiguration(visible: false),
                   ),
                 ),
+                if (_dim > 0) IgnorePointer(child: ColoredBox(color: Colors.black.withOpacity(_dim))),
                 _subtitleLayer(),
                 if (_note != null)
                   Positioned(
@@ -1229,6 +1389,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     ),
                   ),
                 ),
+                if (_showNext) Positioned(right: 24, bottom: 130, child: _nextCard()),
               ],
             ),
           ),
