@@ -139,6 +139,15 @@ jobs:
           fi
           grep -n -i 'foreground' "$f"
 
+      # حفظ الأفلام بمجلد Download العام (media_store_plus): أندرويد 9 وأقل يحتاج صلاحية الكتابة
+      - name: Storage permission for export
+        run: |
+          f=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'WRITE_EXTERNAL_STORAGE' "$f"; then
+            sed -i 's|<manifest xmlns:android="http://schemas.android.com/apk/res/android">|&\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>|' "$f"
+          fi
+          grep -n 'WRITE_EXTERNAL_STORAGE' "$f"
+
       # nsfw_detector_flutter (الكشف التلقائي عن المشاهد) يحتاج minSdk 26 أو أعلى
       - name: Set minSdk 26
         run: |
