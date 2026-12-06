@@ -1,4 +1,5 @@
 import 'package:background_downloader/background_downloader.dart' show TaskStatus;
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
 import '../core/scan_queue.dart';
@@ -6,6 +7,18 @@ import '../core/settings_store.dart';
 import '../core/skip_store.dart';
 import '../widgets/torrent_settings.dart';
 import 'player_screen.dart';
+
+const _card = Color(0xFF14141B);
+
+/// عنصر عرض: فيلم واحد، أو كل حلقات مسلسل واحد مجمّعة
+class _Group {
+  final String key;
+  final String title;
+  final bool isSeries;
+  String? poster;
+  final List<DownloadRecord> items = [];
+  _Group(this.key, this.title, this.isSeries, this.poster);
+}
 
 class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({super.key});
@@ -139,117 +152,330 @@ class DownloadsScreen extends StatelessWidget {
     dm.endWatch(r, sess.streamId);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  // ---------- التجميع والعرض ----------
+
+  static String _seriesTitle(DownloadRecord r) => r.title.replaceFirst(RegExp(r'\s+S\d+E\d+$'), '');
+
+  static bool _isEpisode(DownloadRecord r) => r.type == 'series' && r.videoId.split(':').length == 3;
+
+  static String _epLabel(DownloadRecord r) {
+    final p = r.videoId.split(':');
+    return p.length == 3 ? 'الموسم ${p[1]} • الحلقة ${p[2]}' : r.title;
+  }
+
+  static int _epOrder(DownloadRecord r) {
+    final p = r.videoId.split(':');
+    if (p.length != 3) return 0;
+    return (int.tryParse(p[1]) ?? 0) * 10000 + (int.tryParse(p[2]) ?? 0);
+  }
+
+  List<_Group> _group(List<DownloadRecord> list) {
+    final map = <String, _Group>{};
+    for (final r in list) {
+      final series = _isEpisode(r);
+      final key = series ? 'series:${r.videoId.split(':').first}' : r.id;
+      final g = map.putIfAbsent(key, () => _Group(key, series ? _seriesTitle(r) : r.title, series, r.poster));
+      g.items.add(r);
+      g.poster ??= r.poster;
+    }
+    for (final g in map.values) {
+      if (g.isSeries) g.items.sort((a, b) => _epOrder(a).compareTo(_epOrder(b)));
+    }
+    return map.values.toList();
+  }
+
+  Color _statusColor(DownloadRecord r) {
+    if (r.isComplete) return const Color(0xFF66BB6A);
+    switch (r.taskStatus) {
+      case TaskStatus.failed:
+      case TaskStatus.notFound:
+      case TaskStatus.canceled:
+        return Colors.redAccent;
+      case TaskStatus.paused:
+        return Colors.amber;
+      default:
+        return r.waitingWifi ? Colors.amber : Colors.white70;
+    }
+  }
+
+  Widget _thumb(String? poster, {double w = 56, double h = 84}) {
+    final ph = Container(
+      width: w,
+      height: h,
+      color: Colors.grey.shade900,
+      child: const Icon(Icons.movie, color: Colors.white38),
+    );
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: poster == null
+          ? ph
+          : CachedNetworkImage(
+              imageUrl: poster,
+              width: w,
+              height: h,
+              fit: BoxFit.cover,
+              errorWidget: (_, __, ___) => ph,
+            ),
+    );
+  }
+
+  Future<void> _confirmDelete(BuildContext context, DownloadRecord r) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('حذف التنزيل؟'),
+        content: Text(_isEpisode(r) ? '${_seriesTitle(r)} • ${_epLabel(r)}' : r.title),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (ok == true) DownloadManager.instance.remove(r);
+  }
+
+  /// زر واحد حسب الحالة (إيقاف / استئناف / إعادة / تشغيل)
+  Widget _primaryAction(BuildContext context, DownloadRecord r) {
     final dm = DownloadManager.instance;
-    return Scaffold(
-      appBar: AppBar(title: const Text('التنزيلات')),
-      body: AnimatedBuilder(
-        animation: Listenable.merge([dm, ScanQueue.changes]),
-        builder: (context, _) {
-          final list = dm.all;
-          final wifi = SwitchListTile(
-            dense: true,
-            title: const Text('التنزيل بالواي فاي فقط'),
-            subtitle: const Text('يوقف التنزيل عند الاتصال بالبيانات ويكمل لما يرجع الواي فاي'),
-            value: dm.wifiOnly,
-            onChanged: (v) => dm.setWifiOnly(v),
-          );
-          final upload = ListTile(
-            dense: true,
-            title: const Text('سرعة رفع التورنت'),
-            subtitle: Text(uploadLimitLabel()),
-            trailing: const Icon(Icons.chevron_left),
-            onTap: () async {
-              await showUploadLimitDialog(context);
-              dm.refresh();
-            },
-          );
-          final seq = SwitchListTile(
-            dense: true,
-            title: const Text('تنزيل تسلسلي (شاهد أثناء التنزيل)'),
-            subtitle: const Text('يحمّل التورنت من أول الفيلم لآخره. أنسب للمشاهدة المبكرة، وقد يكون أبطأ شوي'),
-            value: SettingsStore.sequentialDownload,
-            onChanged: (v) async {
-              await SettingsStore.setSequentialDownload(v);
-              dm.refresh();
-            },
-          );
-          final settings = ExpansionTile(
-            title: const Text('إعدادات التنزيل'),
-            children: [wifi, seq, upload],
-          );
-          if (list.isEmpty) {
-            return Column(children: [settings, const Expanded(child: Center(child: Text('ما كو تنزيلات')))]);
-          }
-          final listView = ListView.builder(
-            itemCount: list.length,
-            itemBuilder: (_, i) {
-              final r = list[i];
-              final st = r.taskStatus;
-              final active = st == TaskStatus.running || st == TaskStatus.paused || st == TaskStatus.enqueued;
-              return ListTile(
-                title: Text(r.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Column(
+    final st = r.taskStatus;
+    if (r.isComplete) {
+      return IconButton(
+        tooltip: 'تشغيل',
+        icon: const Icon(Icons.play_circle_fill, size: 30),
+        onPressed: () => _play(context, r),
+      );
+    }
+    if (st == TaskStatus.running) {
+      return IconButton(tooltip: 'إيقاف مؤقت', icon: const Icon(Icons.pause_circle_outline, size: 28), onPressed: () => dm.pause(r));
+    }
+    if (st == TaskStatus.paused) {
+      return IconButton(tooltip: 'استئناف', icon: const Icon(Icons.play_circle_outline, size: 28), onPressed: () => dm.resume(r));
+    }
+    if (st == TaskStatus.failed || st == TaskStatus.canceled || st == TaskStatus.notFound) {
+      return IconButton(tooltip: 'إعادة المحاولة', icon: const Icon(Icons.refresh), onPressed: () => dm.retry(r));
+    }
+    return const SizedBox(width: 8);
+  }
+
+  Widget _menu(BuildContext context, DownloadRecord r) {
+    final dm = DownloadManager.instance;
+    return PopupMenuButton<String>(
+      tooltip: 'خيارات',
+      onSelected: (v) async {
+        if (v == 'watch') {
+          _watch(context, r);
+        } else if (v == 'scan') {
+          final p = await dm.videoPath(r);
+          SkipStore.clearScanned(r.videoId);
+          ScanQueue.enqueue(r.videoId, p, force: true);
+        } else if (v == 'delete') {
+          _confirmDelete(context, r);
+        }
+      },
+      itemBuilder: (_) => [
+        if (dm.canWatchNow(r)) const PopupMenuItem(value: 'watch', child: Text('شاهد أثناء التنزيل')),
+        if (r.isComplete)
+          PopupMenuItem(
+            value: 'scan',
+            enabled: !ScanQueue.isBusyWith(r.videoId),
+            child: const Text('فحص المشاهد (إعادة)'),
+          ),
+        const PopupMenuItem(value: 'delete', child: Text('حذف')),
+      ],
+    );
+  }
+
+  Widget _recordCard(BuildContext context, DownloadRecord r, {bool compact = false}) {
+    final dm = DownloadManager.instance;
+    final st = r.taskStatus;
+    final active = st == TaskStatus.running || st == TaskStatus.paused || st == TaskStatus.enqueued;
+    final episode = _isEpisode(r);
+    final title = compact ? _epLabel(r) : (episode ? _seriesTitle(r) : r.title);
+    final subtitle = (!compact && episode) ? _epLabel(r) : null;
+    final scanText = r.isComplete ? ScanQueue.statusText(r.videoId) : '';
+    final scanning = r.isComplete && ScanQueue.isBusyWith(r.videoId) && scanText.contains('%');
+
+    return Material(
+      color: compact ? Colors.transparent : _card,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: r.isComplete
+            ? () => _play(context, r)
+            : (dm.canWatchNow(r) ? () => _watch(context, r) : null),
+        child: Padding(
+          padding: compact ? const EdgeInsets.fromLTRB(16, 8, 4, 8) : const EdgeInsets.fromLTRB(10, 10, 4, 10),
+          child: Row(
+            children: [
+              if (!compact) ...[_thumb(r.poster), const SizedBox(width: 12)],
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(_statusText(r)),
-                    if (r.isComplete)
-                      Text(
-                        ScanQueue.statusText(r.videoId),
-                        style: const TextStyle(fontSize: 12, color: Colors.white54),
-                      ),
-                    if (r.isComplete && ScanQueue.isBusyWith(r.videoId) && ScanQueue.statusText(r.videoId).contains('%'))
+                    Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    if (subtitle != null)
+                      Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+                    const SizedBox(height: 4),
+                    Text(_statusText(r), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: _statusColor(r))),
+                    if (scanText.isNotEmpty)
+                      Text(scanText, style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                    if (scanning)
                       const Padding(
                         padding: EdgeInsets.only(top: 4),
                         child: LinearProgressIndicator(minHeight: 3),
                       ),
                     if (active)
                       Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: LinearProgressIndicator(value: r.progress > 0 ? r.progress : null),
+                        padding: const EdgeInsets.only(top: 8, left: 8),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(2),
+                          child: LinearProgressIndicator(value: r.progress > 0 ? r.progress : null, minHeight: 4),
+                        ),
                       ),
                   ],
                 ),
-                onTap: r.isComplete
-                    ? () => _play(context, r)
-                    : (dm.canWatchNow(r) ? () => _watch(context, r) : null),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (dm.canWatchNow(r))
-                      IconButton(
-                        icon: const Icon(Icons.play_circle_outline),
-                        tooltip: 'شاهد أثناء التنزيل',
-                        onPressed: () => _watch(context, r),
-                      ),
-                    if (r.isComplete)
-                      IconButton(
-                        icon: const Icon(Icons.auto_awesome),
-                        tooltip: 'فحص المشاهد (إعادة)',
-                        onPressed: ScanQueue.isBusyWith(r.videoId)
-                            ? null
-                            : () async {
-                                final p = await dm.videoPath(r);
-                                SkipStore.clearScanned(r.videoId);
-                                ScanQueue.enqueue(r.videoId, p, force: true);
-                              },
-                      ),
-                    if (st == TaskStatus.running)
-                      IconButton(icon: const Icon(Icons.pause), onPressed: () => dm.pause(r)),
-                    if (st == TaskStatus.paused)
-                      IconButton(icon: const Icon(Icons.play_arrow), onPressed: () => dm.resume(r)),
-                    if (st == TaskStatus.failed || st == TaskStatus.canceled || st == TaskStatus.notFound)
-                      IconButton(icon: const Icon(Icons.refresh), onPressed: () => dm.retry(r)),
-                    IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => dm.remove(r)),
-                  ],
-                ),
-              );
-            },
-          );
-          return Column(children: [settings, Expanded(child: listView)]);
-        },
+              ),
+              _primaryAction(context, r),
+              _menu(context, r),
+            ],
+          ),
+        ),
       ),
+    );
+  }
+
+  Widget _seriesCard(BuildContext context, _Group g) {
+    final done = g.items.where((r) => r.isComplete).length;
+    return Material(
+      color: _card,
+      borderRadius: BorderRadius.circular(12),
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          key: PageStorageKey(g.key),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          leading: _thumb(g.poster, w: 48, h: 72),
+          title: Text(g.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+          subtitle: Text(
+            '${g.items.length} حلقات • $done مكتملة',
+            style: const TextStyle(fontSize: 12, color: Colors.white60),
+          ),
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          children: [for (final r in g.items) _recordCard(context, r, compact: true)],
+        ),
+      ),
+    );
+  }
+
+  Widget _list(BuildContext context, List<DownloadRecord> records, String emptyText) {
+    if (records.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.download_for_offline_outlined, size: 56, color: Colors.white38),
+            const SizedBox(height: 12),
+            Text(emptyText, style: const TextStyle(color: Colors.white60)),
+          ],
+        ),
+      );
+    }
+    final groups = _group(records);
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+      itemCount: groups.length,
+      itemBuilder: (_, i) {
+        final g = groups[i];
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: g.isSeries && g.items.length > 1 ? _seriesCard(context, g) : _recordCard(context, g.items.first),
+        );
+      },
+    );
+  }
+
+  /// إعدادات التنزيل بورقة سفلية بدل ما تاخذ مكان أعلى القائمة
+  void _openSettings(BuildContext context) {
+    final dm = DownloadManager.instance;
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => AnimatedBuilder(
+        animation: dm,
+        builder: (_, __) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SwitchListTile(
+                title: const Text('التنزيل بالواي فاي فقط'),
+                subtitle: const Text('يوقف التنزيل عند الاتصال بالبيانات ويكمل لما يرجع الواي فاي'),
+                value: dm.wifiOnly,
+                onChanged: (v) => dm.setWifiOnly(v),
+              ),
+              SwitchListTile(
+                title: const Text('تنزيل تسلسلي (شاهد أثناء التنزيل)'),
+                subtitle: const Text('يحمّل التورنت من أول الفيلم لآخره. أنسب للمشاهدة المبكرة، وقد يكون أبطأ شوي'),
+                value: SettingsStore.sequentialDownload,
+                onChanged: (v) async {
+                  await SettingsStore.setSequentialDownload(v);
+                  dm.refresh();
+                },
+              ),
+              ListTile(
+                title: const Text('سرعة رفع التورنت'),
+                subtitle: Text(uploadLimitLabel()),
+                trailing: const Icon(Icons.chevron_left),
+                onTap: () async {
+                  await showUploadLimitDialog(c);
+                  dm.refresh();
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dm = DownloadManager.instance;
+    return AnimatedBuilder(
+      animation: Listenable.merge([dm, ScanQueue.changes]),
+      builder: (context, _) {
+        final all = dm.all;
+        final active = all.where((r) => !r.isComplete).toList();
+        final done = all.where((r) => r.isComplete).toList();
+        return DefaultTabController(
+          length: 2,
+          child: Scaffold(
+            appBar: AppBar(
+              title: const Text('التنزيلات'),
+              actions: [
+                IconButton(
+                  tooltip: 'إعدادات التنزيل',
+                  icon: const Icon(Icons.tune),
+                  onPressed: () => _openSettings(context),
+                ),
+              ],
+              bottom: TabBar(
+                tabs: [
+                  Tab(text: 'جارٍ (${active.length})'),
+                  Tab(text: 'مكتمل (${done.length})'),
+                ],
+              ),
+            ),
+            body: TabBarView(
+              children: [
+                _list(context, active, 'ما كو تنزيلات جارية'),
+                _list(context, done, 'ما كو تنزيلات مكتملة'),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

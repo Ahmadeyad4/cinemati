@@ -148,6 +148,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
       title: widget.title,
       videoId: widget.videoId,
       type: widget.type,
+      poster: widget.poster,
     );
     _showStarted();
   }
@@ -160,6 +161,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
       title: widget.title,
       videoId: widget.videoId,
       type: widget.type,
+      poster: widget.poster,
     );
     _showStarted();
   }

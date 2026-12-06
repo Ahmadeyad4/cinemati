@@ -184,6 +184,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
     Object? err;
     try {
       res = await SeasonDownloader.download(
+        poster: item.poster,
         imdb: imdb,
         title: item.name,
         episodes: eps,
