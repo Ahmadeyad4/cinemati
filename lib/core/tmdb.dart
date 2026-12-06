@@ -77,6 +77,12 @@ class Tmdb {
     return [for (final e in scored) e.value];
   }
 
+  /// عنصر كامل من معرّف TMDB (يستخدم بمزامنة Trakt). type: movie | series
+  static Future<MetaItem> byId(String tmdbId, String type) async {
+    final t = type == 'series' ? 'tv' : 'movie';
+    return _fromJson(await _get('/$t/$tmdbId'), t);
+  }
+
   static Future<List<MetaItem>> popular(String type) async {
     final j = await _get('/$type/popular');
     return [for (final x in (j['results'] as List)) _fromJson(x as Map<String, dynamic>, type)];
