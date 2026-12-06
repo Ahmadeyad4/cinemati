@@ -5,11 +5,12 @@ import '../core/account.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_manage.dart';
 import '../core/trakt_ratings.dart';
 import '../core/trakt_sync.dart';
 import '../widgets/poster_row.dart';
 
-/// ربط الحساب مع Trakt: تسجيل دخول، مزامنة قائمتي، عرض القوائم المخصصة
+/// ربط الحساب مع Trakt: تسجيل دخول، مزامنة قائمتي، إدارة القوائم المخصصة
 class TraktScreen extends StatefulWidget {
   const TraktScreen({super.key});
 
@@ -22,10 +23,11 @@ class _TraktScreenState extends State<TraktScreen> {
   bool _cancel = false;
   bool _syncing = false;
   Future<List<TraktList>>? _lists;
-  Set<int> _home = TraktStore.homeLists.toSet(); // القوائم المعروضة بالرئيسية
+  List<int> _home = TraktStore.homeLists.toList(); // القوائم المعروضة بالرئيسية (بالترتيب)
   bool _recs = TraktStore.homeRecs;
   bool _cal = TraktStore.homeCalendar;
   bool _hide = TraktStore.homeHideWatched;
+  bool _only = TraktManage.traktOnly;
 
   @override
   void initState() {
@@ -79,15 +81,218 @@ class _TraktScreenState extends State<TraktScreen> {
     await Trakt.logout();
     TraktHistory.reset(); // نمسح كاش المشاهدة الخاص بالحساب
     TraktRatings.reset();
+    await TraktManage.setTraktOnly(false);
     if (mounted) {
       setState(() {
         _lists = null;
-        _home = {};
+        _home = [];
         _recs = false;
         _cal = false;
         _hide = true;
+        _only = false;
       });
     }
+  }
+
+  void _setOnly(bool v) {
+    setState(() => _only = v);
+    TraktManage.setTraktOnly(v);
+    // إذا ما فعّلت أي صف للرئيسية، الشاشة راح تطلع فاضية: نفعّل الترشيحات تلقائياً
+    if (v && !_recs && _home.isEmpty && !_cal) {
+      setState(() => _recs = true);
+      TraktStore.setHomeRecs(true);
+      _snack('فعّلت ترشيحات Trakt حتى ما تكون الرئيسية فاضية');
+    }
+  }
+
+  void _refreshLists() {
+    if (mounted) setState(() => _lists = Trakt.lists());
+  }
+
+  /// نموذج إنشاء/تعديل قائمة. يرجع null عند الإلغاء.
+  Future<({String name, String desc, bool priv})?> _listForm({TraktList? existing}) async {
+    final name = TextEditingController(text: existing?.name ?? '');
+    final desc = TextEditingController(text: existing?.description ?? '');
+    var priv = existing == null ? true : existing.privacy != 'public';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: Text(existing == null ? 'قائمة جديدة' : 'تعديل القائمة'),
+            content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  maxLength: 60,
+                  decoration: const InputDecoration(labelText: 'اسم القائمة', border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: desc,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'وصف (اختياري)', border: OutlineInputBorder()),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('قائمة خاصة'),
+                  subtitle: const Text('ما يشوفها غيرك'),
+                  value: priv,
+                  onChanged: (v) => set(() => priv = v),
+                ),
+              ]),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: () => Navigator.pop(c, true),
+                child: Text(existing == null ? 'إنشاء' : 'حفظ'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final n = name.text.trim();
+    final d = desc.text.trim();
+    name.dispose();
+    desc.dispose();
+    if (ok != true || n.isEmpty) return null;
+    return (name: n, desc: d, priv: priv);
+  }
+
+  Future<void> _createList() async {
+    final f = await _listForm();
+    if (f == null) return;
+    try {
+      await TraktManage.createList(f.name, description: f.desc, isPrivate: f.priv);
+      _snack('تم إنشاء "${f.name}"');
+      _refreshLists();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _editList(TraktList l) async {
+    final f = await _listForm(existing: l);
+    if (f == null) return;
+    try {
+      await TraktManage.updateList(l.id, name: f.name, description: f.desc, isPrivate: f.priv);
+      _snack('تم حفظ التعديل');
+      _refreshLists();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _deleteList(TraktList l) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: Text('حذف "${l.name}"؟'),
+          content: const Text('تنحذف القائمة من حسابك على Trakt نهائياً. الأفلام والمسلسلات نفسها ما تنحذف.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('إلغاء')),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('حذف'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await TraktManage.deleteList(l.id);
+      if (_home.contains(l.id)) {
+        if (mounted) setState(() => _home = _home.where((x) => x != l.id).toList());
+        await TraktStore.setHomeLists(List<int>.of(_home));
+      }
+      _snack('حُذفت "${l.name}"');
+      _refreshLists();
+    } catch (e) {
+      _snack('$e');
+    }
+  }
+
+  Future<void> _openList(TraktList l) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => TraktListScreen(list: l)));
+    _refreshLists(); // عدد العناصر ممكن تغيّر
+  }
+
+  void _move(int id, int delta) {
+    final i = _home.indexOf(id);
+    final j = i + delta;
+    if (i < 0 || j < 0 || j >= _home.length) return;
+    setState(() {
+      final list = [..._home];
+      final t = list[i];
+      list[i] = list[j];
+      list[j] = t;
+      _home = list;
+    });
+    TraktStore.setHomeLists(List<int>.of(_home));
+  }
+
+  void _listActions(TraktList l) {
+    final pos = _home.indexOf(l.id);
+    showModalBottomSheet(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.edit_note),
+              title: const Text('فتح القائمة وتعديل عناصرها'),
+              onTap: () {
+                Navigator.pop(c);
+                _openList(l);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline),
+              title: const Text('تعديل الاسم والوصف'),
+              onTap: () {
+                Navigator.pop(c);
+                _editList(l);
+              },
+            ),
+            if (pos > 0)
+              ListTile(
+                leading: const Icon(Icons.arrow_upward),
+                title: const Text('تقديم بالرئيسية'),
+                onTap: () {
+                  Navigator.pop(c);
+                  _move(l.id, -1);
+                },
+              ),
+            if (pos >= 0 && pos < _home.length - 1)
+              ListTile(
+                leading: const Icon(Icons.arrow_downward),
+                title: const Text('تأخير بالرئيسية'),
+                onTap: () {
+                  Navigator.pop(c);
+                  _move(l.id, 1);
+                },
+              ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.redAccent),
+              title: const Text('حذف القائمة', style: TextStyle(color: Colors.redAccent)),
+              onTap: () {
+                Navigator.pop(c);
+                _deleteList(l);
+              },
+            ),
+          ]),
+        ),
+      ),
+    );
   }
 
   @override
@@ -127,6 +332,15 @@ class _TraktScreenState extends State<TraktScreen> {
       ),
       const SizedBox(height: 8),
       Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.cloud_sync),
+          title: const Text('الاعتماد الكامل على Trakt'),
+          subtitle: const Text('الرئيسية تعرض ترشيحاتك وقوائمك من Trakt فقط، بدون الرائج وكتالوجات الإضافات'),
+          value: _only,
+          onChanged: _setOnly,
+        ),
+      ),
+      Card(
         child: ListTile(
           leading: _syncing
               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
@@ -164,7 +378,7 @@ class _TraktScreenState extends State<TraktScreen> {
         child: SwitchListTile(
           secondary: const Icon(Icons.visibility_off_outlined),
           title: const Text('إخفاء الأفلام اللي شفتها'),
-          subtitle: const Text('من ترشيحات Trakt وقوائمك بالرئيسية'),
+          subtitle: const Text('من ترشيحات Trakt وقوائمك (بالرئيسية وداخل القائمة)'),
           value: _hide,
           onChanged: (v) {
             setState(() => _hide = v);
@@ -174,11 +388,21 @@ class _TraktScreenState extends State<TraktScreen> {
       ),
       Padding(
         padding: const EdgeInsets.fromLTRB(4, 20, 4, 4),
-        child: Text('قوائمي', style: Theme.of(context).textTheme.titleLarge),
+        child: Row(children: [
+          Expanded(child: Text('قوائمي', style: Theme.of(context).textTheme.titleLarge)),
+          FilledButton.tonalIcon(
+            icon: const Icon(Icons.add),
+            label: const Text('قائمة جديدة'),
+            onPressed: _createList,
+          ),
+        ]),
       ),
       const Padding(
         padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-        child: Text('فعّل المفتاح لعرض القائمة بالشاشة الرئيسية', style: TextStyle(fontSize: 12, color: Colors.white54)),
+        child: Text(
+          'فعّل المفتاح لعرض القائمة بالرئيسية. اضغط للفتح، واضغط مطولاً لتعديل القائمة أو حذفها أو تغيير ترتيبها.',
+          style: TextStyle(fontSize: 12, color: Colors.white54),
+        ),
       ),
       FutureBuilder<List<TraktList>>(
         future: _lists,
@@ -187,7 +411,7 @@ class _TraktScreenState extends State<TraktScreen> {
             return const Padding(padding: EdgeInsets.all(24), child: Center(child: CircularProgressIndicator()));
           }
           if (s.hasError) return Text('تعذر التحميل: ${s.error}');
-          final lists = s.data ?? const [];
+          final lists = s.data ?? const <TraktList>[];
           if (lists.isEmpty) return const Text('ما عندك قوائم مخصصة على Trakt');
           return Column(children: [
             for (final l in lists)
@@ -195,15 +419,26 @@ class _TraktScreenState extends State<TraktScreen> {
                 child: ListTile(
                   leading: const Icon(Icons.list_alt),
                   title: Text(l.name),
-                  subtitle: Text('${l.count} عنصر'),
+                  subtitle: Text(
+                    '${l.count} عنصر${_home.contains(l.id) ? ' • رقم ${_home.indexOf(l.id) + 1} بالرئيسية' : ''}',
+                  ),
                   trailing: Switch(
                     value: _home.contains(l.id),
                     onChanged: (v) {
-                      setState(() => v ? _home.add(l.id) : _home.remove(l.id));
-                      TraktStore.setHomeLists(_home.toList());
+                      setState(() {
+                        final list = [..._home];
+                        if (v) {
+                          if (!list.contains(l.id)) list.add(l.id);
+                        } else {
+                          list.remove(l.id);
+                        }
+                        _home = list;
+                      });
+                      TraktStore.setHomeLists(List<int>.of(_home));
                     },
                   ),
-                  onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TraktListScreen(list: l))),
+                  onTap: () => _openList(l),
+                  onLongPress: () => _listActions(l),
                 ),
               ),
           ]);
@@ -273,37 +508,140 @@ class _TraktScreenState extends State<TraktScreen> {
   }
 }
 
-/// محتويات قائمة مخصصة من Trakt
-class TraktListScreen extends StatelessWidget {
+/// محتويات قائمة مخصصة من Trakt: عرض + إخفاء المشاهَد + وضع تعديل (حذف عناصر)
+class TraktListScreen extends StatefulWidget {
   final TraktList list;
   const TraktListScreen({super.key, required this.list});
 
-  Future<List<MetaItem>> _load() async {
-    final entries = await Trakt.listItems(list.id);
-    return [for (final e in await TraktSync.resolve(entries)) e.value];
+  @override
+  State<TraktListScreen> createState() => _TraktListScreenState();
+}
+
+class _TraktListScreenState extends State<TraktListScreen> {
+  List<MapEntry<TraktEntry, MetaItem>>? _items;
+  Object? _error;
+  bool _edit = false;
+  bool _hide = TraktStore.homeHideWatched;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final entries = await Trakt.listItems(widget.list.id);
+      final res = await TraktSync.resolve(entries);
+      if (mounted) {
+        setState(() {
+          _items = res;
+          _error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  Future<void> _remove(MapEntry<TraktEntry, MetaItem> e) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final before = _items!;
+    final idx = before.indexOf(e);
+    setState(() {
+      final l = [...before];
+      l.remove(e);
+      _items = l;
+    });
+    try {
+      await TraktManage.removeFromList(widget.list.id, e.key);
+      messenger.showSnackBar(SnackBar(content: Text('حُذف "${e.value.name}" من القائمة')));
+    } catch (err) {
+      // فشل الحذف: نرجّع العنصر مكانه
+      if (mounted && _items != null) {
+        setState(() {
+          final l = [..._items!];
+          l.insert(idx < 0 ? l.length : idx.clamp(0, l.length), e);
+          _items = l;
+        });
+      }
+      messenger.showSnackBar(SnackBar(content: Text('$err')));
+    }
+  }
+
+  Widget _card(MapEntry<TraktEntry, MetaItem> e) => Stack(
+        children: [
+          PosterCard(item: e.value),
+          if (_edit)
+            Positioned(
+              top: 4,
+              right: 4,
+              child: Material(
+                color: Colors.black87,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _remove(e),
+                  child: const Padding(
+                    padding: EdgeInsets.all(6),
+                    child: Icon(Icons.close, size: 18, color: Colors.redAccent),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+
+  Widget _body() {
+    if (_error != null) return Center(child: Text('تعذر التحميل: $_error'));
+    final all = _items;
+    if (all == null) return const Center(child: CircularProgressIndicator());
+    if (all.isEmpty) return const Center(child: Text('القائمة فارغة'));
+    final shown = _hide ? [for (final e in all) if (!TraktHistory.isEntryWatched(e.key)) e] : all;
+    final hidden = all.length - shown.length;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (_edit)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: Text('اضغط ✕ على أي عنصر لحذفه من القائمة', style: TextStyle(color: Colors.white54)),
+          ),
+        if (hidden > 0)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text('أُخفي $hidden عنصر شفته', style: const TextStyle(color: Colors.white54)),
+          ),
+        if (shown.isEmpty)
+          const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('كل عناصر القائمة شفتها')))
+        else
+          Wrap(spacing: 12, runSpacing: 16, children: [for (final e in shown) _card(e)]),
+      ]),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(list.name)),
-      body: FutureBuilder<List<MetaItem>>(
-        future: _load(),
-        builder: (context, s) {
-          if (s.connectionState != ConnectionState.done) return const Center(child: CircularProgressIndicator());
-          if (s.hasError) return Center(child: Text('تعذر التحميل: ${s.error}'));
-          final items = s.data ?? const [];
-          if (items.isEmpty) return const Center(child: Text('القائمة فارغة'));
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 12,
-              runSpacing: 16,
-              children: [for (final m in items) PosterCard(item: m)],
-            ),
-          );
-        },
+      appBar: AppBar(
+        title: Text(widget.list.name),
+        actions: [
+          IconButton(
+            tooltip: _hide ? 'إظهار اللي شفته' : 'إخفاء اللي شفته',
+            icon: Icon(_hide ? Icons.visibility_off : Icons.visibility_outlined),
+            onPressed: () {
+              setState(() => _hide = !_hide);
+              TraktStore.setHomeHideWatched(_hide);
+            },
+          ),
+          IconButton(
+            tooltip: _edit ? 'تم' : 'تعديل القائمة',
+            icon: Icon(_edit ? Icons.done : Icons.edit_outlined),
+            onPressed: () => setState(() => _edit = !_edit),
+          ),
+        ],
       ),
+      body: _body(),
     );
   }
 }

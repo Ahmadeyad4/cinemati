@@ -7,6 +7,7 @@ import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_manage.dart';
 import '../core/trakt_sync.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/hero_banner.dart';
@@ -14,11 +15,13 @@ import '../widgets/poster_row.dart';
 import '../widgets/watchlist_row.dart';
 import 'discover_screen.dart';
 import 'settings_screen.dart';
+import 'trakt_screen.dart';
 
 class _RowData {
   final String title;
   final Future<List<MetaItem>> future;
-  _RowData(this.title, this.future);
+  final bool calendar; // صف الحلقات القادمة (ما يصلح يكون Hero)
+  _RowData(this.title, this.future, {this.calendar = false});
 }
 
 class HomeScreen extends StatefulWidget {
@@ -35,6 +38,9 @@ class HomeScreenState extends State<HomeScreen> {
   late Future<List<_RowData>> _traktRows;
   final _scroll = ScrollController();
   final _barOpacity = ValueNotifier<double>(0);
+
+  /// وضع "الاعتماد الكامل على Trakt": فعّال فقط إذا الحساب مربوط
+  bool get _only => TraktManage.traktOnly && Trakt.loggedIn;
 
   /// يستدعيه الهيكل لما يرجع المستخدم من صفحة الإضافات
   void reload() => setState(_load);
@@ -54,13 +60,20 @@ class HomeScreenState extends State<HomeScreen> {
   }
 
   void _load() {
-    final movies = Tmdb.trending('movie');
-    _hero = movies;
-    _tmdbRows = [
-      _RowData('أفلام رائجة', movies),
-      _RowData('مسلسلات رائجة', Tmdb.trending('tv')),
-    ];
-    _addonRows = _loadAddonRows();
+    if (_only) {
+      // ما نطلب شي من TMDB (الرائج) ولا من الإضافات: كل الرئيسية من Trakt
+      _hero = Future.value(const <MetaItem>[]);
+      _tmdbRows = <_RowData>[];
+      _addonRows = Future.value(<_RowData>[]);
+    } else {
+      final movies = Tmdb.trending('movie');
+      _hero = movies;
+      _tmdbRows = [
+        _RowData('أفلام رائجة', movies),
+        _RowData('مسلسلات رائجة', Tmdb.trending('tv')),
+      ];
+      _addonRows = _loadAddonRows();
+    }
     _traktRows = _loadTraktRows();
   }
 
@@ -71,7 +84,9 @@ class HomeScreenState extends State<HomeScreen> {
     if (TraktStore.homeCalendar) {
       try {
         final cal = await Trakt.calendar();
-        if (cal.isNotEmpty) rows.add(_RowData('حلقات قادمة هذا الأسبوع', _calendarItems(cal)));
+        if (cal.isNotEmpty) {
+          rows.add(_RowData('حلقات قادمة هذا الأسبوع', _calendarItems(cal), calendar: true));
+        }
       } catch (_) {}
     }
     try {
@@ -81,8 +96,11 @@ class HomeScreenState extends State<HomeScreen> {
       }
       final ids = TraktStore.homeLists;
       if (ids.isNotEmpty) {
-        for (final l in await Trakt.lists()) {
-          if (ids.contains(l.id)) rows.add(_RowData(l.name, _traktList(l.id)));
+        final byId = {for (final l in await Trakt.lists()) l.id: l};
+        // نحترم الترتيب اللي اخترته بشاشة Trakt
+        for (final id in ids) {
+          final l = byId[id];
+          if (l != null) rows.add(_RowData(l.name, _traktList(l.id)));
         }
       }
     } catch (_) {
@@ -160,9 +178,36 @@ class HomeScreenState extends State<HomeScreen> {
         ),
       );
 
+  /// وضع Trakt فقط: الـ Hero من أول صف ترشيحات/قائمة (مو صف الحلقات القادمة)
+  Widget _traktHero() => FutureBuilder<List<_RowData>>(
+        future: _traktRows,
+        builder: (context, s) {
+          final top = MediaQuery.of(context).padding.top + kToolbarHeight;
+          final rows = s.data?.where((r) => !r.calendar).toList() ?? <_RowData>[];
+          if (rows.isEmpty) return SizedBox(height: top);
+          return HeroBanner(future: rows.first.future);
+        },
+      );
+
+  /// وضع Trakt فقط بس ما كو أي صف (ما فعّلت شي أو ما كو إنترنت)
+  Widget _emptyTrakt() => Card(
+        margin: const EdgeInsets.all(16),
+        child: ListTile(
+          leading: const Icon(Icons.sync_alt, size: 32),
+          title: const Text('ما كو شي لعرضه من Trakt'),
+          subtitle: const Text('فعّل الترشيحات أو اختر قوائم تظهر بالرئيسية. اضغط للفتح.'),
+          trailing: const Icon(Icons.chevron_left),
+          onTap: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
+            if (mounted) reload();
+          },
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     const bg = Color(0xFF0B0B10);
+    final only = _only;
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: PreferredSize(
@@ -181,7 +226,7 @@ class HomeScreenState extends State<HomeScreen> {
                 icon: const Icon(Icons.settings),
                 onPressed: () async {
                   await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                  if (mounted) reload(); // ممكن تغيّرت الإضافات
+                  if (mounted) reload(); // ممكن تغيّرت الإضافات أو وضع Trakt
                 },
               ),
             ],
@@ -198,29 +243,32 @@ class HomeScreenState extends State<HomeScreen> {
           controller: _scroll,
           padding: EdgeInsets.zero,
           children: [
-            HeroBanner(future: _hero),
-            if (AddonStore.urls.isEmpty) _discoverBanner(),
+            if (only) _traktHero() else HeroBanner(future: _hero),
+            if (!only && AddonStore.urls.isEmpty) _discoverBanner(),
             const ContinueRow(),
             const WatchlistRow(),
             FutureBuilder<List<_RowData>>(
               future: _traktRows,
               builder: (context, s) {
                 if (!s.hasData) return const SizedBox.shrink();
+                if (only && s.data!.isEmpty) return _emptyTrakt();
                 return Column(children: [
                   for (final r in s.data!) PosterRow(title: r.title, future: r.future),
                 ]);
               },
             ),
-            for (final r in _tmdbRows) PosterRow(title: r.title, future: r.future),
-            FutureBuilder<List<_RowData>>(
-              future: _addonRows,
-              builder: (context, s) {
-                if (!s.hasData) return const SizedBox.shrink();
-                return Column(children: [
-                  for (final r in s.data!) PosterRow(title: r.title, future: r.future),
-                ]);
-              },
-            ),
+            if (!only) ...[
+              for (final r in _tmdbRows) PosterRow(title: r.title, future: r.future),
+              FutureBuilder<List<_RowData>>(
+                future: _addonRows,
+                builder: (context, s) {
+                  if (!s.hasData) return const SizedBox.shrink();
+                  return Column(children: [
+                    for (final r in s.data!) PosterRow(title: r.title, future: r.future),
+                  ]);
+                },
+              ),
+            ],
             const SizedBox(height: 24),
           ],
         ),
