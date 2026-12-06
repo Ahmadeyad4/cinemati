@@ -2,6 +2,14 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'models.dart';
 
+/// معلومات إضافية لصفحة التفاصيل (تقييم، تصنيفات، مدة)
+class TmdbExtra {
+  final double? rating;
+  final List<String> genres;
+  final int? runtime; // دقائق
+  const TmdbExtra({this.rating, this.genres = const [], this.runtime});
+}
+
 /// المفتاح يتمرر وقت البناء: --dart-define=TMDB_KEY=xxxx
 class Tmdb {
   static const _key = String.fromEnvironment('TMDB_KEY');
@@ -78,6 +86,28 @@ class Tmdb {
     final j = await _get('/find/$imdb', {'external_source': 'imdb_id'});
     final list = (j[type == 'series' ? 'tv_results' : 'movie_results'] as List?) ?? const [];
     return list.isEmpty ? null : (list.first as Map)['id'].toString();
+  }
+
+  /// تقييم وتصنيفات ومدة. يرجع null عند أي فشل (المعلومات اختيارية).
+  static Future<TmdbExtra?> extra(String tmdbId, String type) async {
+    try {
+      final t = type == 'series' ? 'tv' : 'movie';
+      final j = await _get('/$t/$tmdbId');
+      final votes = (j['vote_count'] as num?)?.toInt() ?? 0;
+      final avg = (j['vote_average'] as num?)?.toDouble();
+      final epRt = j['episode_run_time'];
+      final rt = j['runtime'] ?? ((epRt is List && epRt.isNotEmpty) ? epRt.first : null);
+      return TmdbExtra(
+        rating: (avg != null && avg > 0 && votes > 0) ? avg : null,
+        genres: [
+          for (final g in (j['genres'] as List? ?? const []))
+            if (g is Map && g['name'] != null) g['name'].toString()
+        ],
+        runtime: rt is num && rt > 0 ? rt.toInt() : null,
+      );
+    } catch (_) {
+      return null;
+    }
   }
 
   static Future<List<SeasonInfo>> seasons(String tmdbId) async {
