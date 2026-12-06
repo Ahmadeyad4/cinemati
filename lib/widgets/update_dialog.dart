@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/settings_store.dart';
+import '../core/update_notifier.dart';
 import '../core/updater.dart';
 
 void _snack(BuildContext context, String msg) {
@@ -27,6 +28,7 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     }
     return;
   }
+  UpdateNotifier.markSeen(info.version); // شافها بالتطبيق: ما نرسل إشعار عنها
   if (!manual && SettingsStore.skippedVersion == info.version) return;
 
   final size = info.size == null ? '' : ' • ${(info.size! / 1048576).toStringAsFixed(0)} MB';
