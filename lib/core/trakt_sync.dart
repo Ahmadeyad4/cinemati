@@ -1,4 +1,8 @@
+import 'dart:io';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'models.dart';
+import 'settings_store.dart';
 import 'tmdb.dart';
 import 'trakt.dart';
 import 'watchlist_store.dart';
@@ -34,11 +38,56 @@ class TraktSync {
     return null;
   }
 
+  /// يسحب اسم وصورة حساب Trakt للحساب المحلي. ما يلمس اسم/صورة عدّلها المستخدم بنفسه:
+  /// يكتب فقط إذا الحقل فارغ، أو إذا هو نفس اللي سحبناه سابقاً من Trakt.
+  static Future<void> syncProfile() async {
+    final u = await Trakt.profile();
+    if (u == null) return;
+
+    var name = ((u['name'] as String?) ?? '').trim();
+    if (name.isEmpty) name = ((u['username'] as String?) ?? '').trim();
+    if (name.length > 30) name = name.substring(0, 30);
+    if (name.isNotEmpty) {
+      final cur = SettingsStore.profileName;
+      if (cur.isEmpty || cur == TraktStore.impName) {
+        await SettingsStore.setProfileName(name);
+        await TraktStore.setImpName(name);
+      }
+    }
+
+    final url = (((u['images'] as Map?)?['avatar'] as Map?)?['full'] as String?) ?? '';
+    if (url.isEmpty) return;
+    final cur = SettingsStore.profilePhoto;
+    final mine = cur.isEmpty || cur == TraktStore.impPhotoPath;
+    final stale = url != TraktStore.impPhotoUrl || cur.isEmpty || !File(cur).existsSync();
+    if (!mine || !stale) return;
+
+    final r = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200 || r.bodyBytes.isEmpty) return;
+    final docs = await getApplicationDocumentsDirectory();
+    final m = RegExp(r'\.(png|jpe?g|webp)(\?|$)', caseSensitive: false).firstMatch(url);
+    final dst = '${docs.path}/profile_trakt_${DateTime.now().millisecondsSinceEpoch}.${m?.group(1) ?? 'jpg'}';
+    await File(dst).writeAsBytes(r.bodyBytes);
+
+    final old = TraktStore.impPhotoPath;
+    await SettingsStore.setProfilePhoto(dst);
+    await TraktStore.setImpPhotoPath(dst);
+    await TraktStore.setImpPhotoUrl(url);
+    if (old.isNotEmpty && old != dst) {
+      try {
+        await File(old).delete();
+      } catch (_) {}
+    }
+  }
+
   /// يرجع ملخص نصي. يرمي TraktException عند الفشل.
   static Future<String> syncWatchlist() async {
     if (_running) return 'المزامنة شغالة';
     _running = true;
     try {
+      try {
+        await syncProfile();
+      } catch (_) {} // الاسم والصورة اختياريين، ما نوقف المزامنة عليهم
       final remote = await Trakt.watchlist();
       final remoteKeys = {for (final e in remote) ...e.keys};
       final local = WatchlistStore.rawEntries();

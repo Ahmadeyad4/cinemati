@@ -20,6 +20,14 @@ class TraktStore {
   static Future<void> setLastSync(int v) => _box.put('lastSync', v);
   static Future<void> setUsername(String v) => _box.put('user', v);
 
+  /// آخر اسم/صورة سحبناهم من Trakt (حتى ما نمسح تعديلات المستخدم المحلية)
+  static String get impName => _box.get('impName', defaultValue: '') as String;
+  static Future<void> setImpName(String v) => _box.put('impName', v);
+  static String get impPhotoUrl => _box.get('impPhotoUrl', defaultValue: '') as String;
+  static Future<void> setImpPhotoUrl(String v) => _box.put('impPhotoUrl', v);
+  static String get impPhotoPath => _box.get('impPhotoPath', defaultValue: '') as String;
+  static Future<void> setImpPhotoPath(String v) => _box.put('impPhotoPath', v);
+
   static Future<void> saveTokens(Map j) async {
     final created = (j['created_at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final ttl = (j['expires_in'] as num?)?.toInt() ?? 7776000;
@@ -243,6 +251,12 @@ class Trakt {
       ));
     }
     return out;
+  }
+
+  /// بيانات حساب Trakt (name, username, images.avatar.full)
+  static Future<Map?> profile() async {
+    final j = await _api('GET', '/users/settings');
+    return (j as Map?)?['user'] as Map?;
   }
 
   // ───────────── المفضلة (Watchlist) ─────────────
