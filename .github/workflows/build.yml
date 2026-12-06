@@ -206,6 +206,16 @@ jobs:
           echo "----- build.gradle.kts -----"
           cat "$f"
 
+      # البناء arm64 فقط لكن media_kit وtflite تجيب مكتبات كل المعماريات (~45MB ميتة بدون libflutter)
+      # abiFilters يخلي الـ APK يحمل arm64-v8a فقط
+      - name: Keep only arm64 native libs
+        run: |
+          f=android/app/build.gradle.kts
+          if ! grep -q 'abiFilters' "$f"; then
+            sed -i '/^[[:space:]]*defaultConfig[[:space:]]*{/a\        ndk { abiFilters += listOf("arm64-v8a") }' "$f"
+          fi
+          grep -n -B1 -A2 'abiFilters' "$f" || echo "تحذير: ما انحقن abiFilters"
+
       # مكتبة التحديث (ota_update) تحتاج تفعيل core library desugaring
       # نفعّله بطريقتين: تعديل build.gradle.kts + سكربت Gradle عام (لو فشلت وحدة تكفي الثانية)
       - name: Core library desugaring
