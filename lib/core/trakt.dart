@@ -42,6 +42,10 @@ class TraktStore {
   static Future<void> setHomeLists(List<int> v) => putRaw('homeLists', jsonEncode(v));
   static bool get homeRecs => _box.get('homeRecs', defaultValue: false) as bool;
   static Future<void> setHomeRecs(bool v) => _box.put('homeRecs', v);
+  static bool get homeCalendar => _box.get('homeCalendar', defaultValue: false) as bool;
+  static Future<void> setHomeCalendar(bool v) => _box.put('homeCalendar', v);
+  static bool get homeHideWatched => _box.get('homeHide', defaultValue: true) as bool;
+  static Future<void> setHomeHideWatched(bool v) => _box.put('homeHide', v);
 
   /// تخزين نصوص خام (كاش المشاهدة وطابور الإرسال). تنمسح كلها عند تسجيل الخروج.
   static String getRaw(String k) => _box.get(k, defaultValue: '') as String;
@@ -82,6 +86,15 @@ class TraktEntry {
         if (tmdb != null) '$type:tmdb:$tmdb',
         if (imdb != null) '$type:id:$imdb',
       ];
+}
+
+/// حلقة قادمة من تقويم Trakt
+class TraktCalendarItem {
+  final TraktEntry show;
+  final int season;
+  final int number;
+  final DateTime airs;
+  const TraktCalendarItem(this.show, this.season, this.number, this.airs);
 }
 
 class TraktList {
@@ -336,6 +349,36 @@ class Trakt {
 
   static Future<List<TraktEntry>> listItems(int listId) async =>
       _entries(await _api('GET', '/users/me/lists/$listId/items?extended=min'));
+
+  /// حلقات مسلسلاتك (اللي تتابعها) خلال الأيام الجاية، كل مسلسل مرة وحدة (أقرب حلقة)
+  static Future<List<TraktCalendarItem>> calendar({int days = 7}) async {
+    final n = DateTime.now().toUtc();
+    final d = '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+    final data = await _api('GET', '/calendars/my/shows/$d/$days') as List? ?? const [];
+    final out = <TraktCalendarItem>[];
+    final seen = <String>{};
+    for (final x in data) {
+      if (x is! Map) continue;
+      final show = x['show'] as Map?;
+      final ep = x['episode'] as Map?;
+      final airs = DateTime.tryParse('${x['first_aired'] ?? ''}');
+      final s = (ep?['season'] as num?)?.toInt();
+      final e = (ep?['number'] as num?)?.toInt();
+      if (show == null || airs == null || s == null || e == null) continue;
+      final ids = (show['ids'] as Map?) ?? const {};
+      final key = '${ids['trakt'] ?? show['title']}';
+      if (!seen.add(key)) continue;
+      out.add(TraktCalendarItem(
+        TraktEntry('series', (show['title'] ?? '').toString(), (show['year'] as num?)?.toInt(),
+            (ids['tmdb'] as num?)?.toInt(), ids['imdb'] as String?, 0),
+        s,
+        e,
+        airs,
+      ));
+    }
+    out.sort((a, b) => a.airs.compareTo(b.airs));
+    return out;
+  }
 
   /// ترشيحات Trakt الشخصية. type: movie | series
   static Future<List<TraktEntry>> recommendations(String type) async {

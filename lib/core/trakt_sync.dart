@@ -6,6 +6,7 @@ import 'settings_store.dart';
 import 'tmdb.dart';
 import 'trakt.dart';
 import 'trakt_history.dart';
+import 'trakt_ratings.dart';
 import 'watchlist_store.dart';
 
 /// مزامنة قائمتي مع Trakt بالاتجاهين
@@ -95,6 +96,9 @@ class TraktSync {
       try {
         await TraktHistory.sync(); // المشاهَد + التقدّم من الأجهزة الثانية + الطابور
       } catch (_) {} // اختياري أيضاً
+      try {
+        await TraktRatings.refresh(); // تقييماتك
+      } catch (_) {}
       final remote = await Trakt.watchlist();
       final remoteKeys = {for (final e in remote) ...e.keys};
       final local = WatchlistStore.rawEntries();

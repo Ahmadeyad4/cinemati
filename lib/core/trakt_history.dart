@@ -76,6 +76,14 @@ class TraktHistory {
     return _movieKeys(m).any(_movies!.contains);
   }
 
+  /// نفس isMovieWatched بس لعنصر راجع من Trakt مباشرة (قبل جلب بياناته من TMDB)
+  static bool isEntryWatched(TraktEntry e) {
+    if (!Trakt.loggedIn || e.type != 'movie') return false;
+    _ensure();
+    return (e.tmdb != null && _movies!.contains('tmdb:${e.tmdb}')) ||
+        (e.imdb != null && _movies!.contains('imdb:${e.imdb}'));
+  }
+
   static bool isEpisodeWatched({String? imdb, String? tmdb, required int season, required int episode}) {
     if (!Trakt.loggedIn) return false;
     _ensure();
