@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
 import '../core/models.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_progress.dart';
 import '../screens/details_screen.dart';
 import 'focus_card.dart';
 import 'poster_metrics.dart';
@@ -82,7 +83,14 @@ class PosterCard extends StatelessWidget {
         context,
         MaterialPageRoute(builder: (_) => DetailsScreen(item: item)),
       ),
-      child: SizedBox(
+      // الفيلم المشاهَد (أو المسلسل المكتمل) يظهر باهتاً بكل مكان فيه بطاقات
+      child: AnimatedBuilder(
+        animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+        builder: (_, child) => Opacity(
+          opacity: TraktHistory.isItemWatched(item) ? 0.45 : 1.0,
+          child: child,
+        ),
+        child: SizedBox(
         width: w,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,6 +169,7 @@ class PosterCard extends StatelessWidget {
             Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white54)),
           ],
         ),
+      ),
       ),
     );
   }

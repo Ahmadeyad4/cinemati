@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'models.dart';
+import 'tmdb_cache.dart';
 
 /// معلومات إضافية لصفحة التفاصيل (تقييم، تصنيفات، مدة)
 class TmdbExtra {
@@ -17,16 +18,67 @@ class Tmdb {
   static const _img = 'https://image.tmdb.org/t/p/w500';
   static const _imgBig = 'https://image.tmdb.org/t/p/w1280';
 
-  static Future<Map<String, dynamic>> _get(String path, [Map<String, String> q = const {}]) async {
-    if (_key.isEmpty) throw Exception('TMDB_KEY غير موجود');
-    final uri = Uri.parse('$_base$path').replace(queryParameters: {
-      'api_key': _key,
-      'language': 'ar',
-      ...q,
+  static final _inflight = <String, Future<Map<String, dynamic>>>{};
+
+  /// مدة صلاحية الكاش حسب نوع الطلب (null = بدون كاش، مثل البحث)
+  static Duration? _ttl(String path) {
+    if (path.startsWith('/search')) return null;
+    if (path.startsWith('/trending') || path.endsWith('/popular')) return const Duration(minutes: 30);
+    if (path.startsWith('/find')) return const Duration(days: 30);
+    if (path.contains('/season/')) return const Duration(hours: 6);
+    return const Duration(hours: 24);
+  }
+
+  /// طلب TMDB مع: كاش على القرص، دمج الطلبات المتطابقة الجارية، ونسخة قديمة عند انقطاع الشبكة.
+  static Future<Map<String, dynamic>> _get(String path, [Map<String, String> q = const {}]) {
+    if (_key.isEmpty) return Future.error(Exception('TMDB_KEY غير موجود'));
+    final params = {'language': 'ar', ...q};
+    final sorted = params.keys.toList()..sort();
+    final cacheKey = '$path?${[for (final k in sorted) '$k=${params[k]}'].join('&')}';
+    final ttl = _ttl(path);
+
+    if (ttl != null) {
+      final hit = TmdbCache.get(cacheKey, ttl);
+      if (hit != null) return Future.value(hit);
+    }
+    // نفس الطلب جاري الآن؟ ننتظر نتيجته بدل ما نكرره
+    final running = _inflight[cacheKey];
+    if (running != null) return running;
+
+    final fut = _fetch(path, params, cacheKey, ttl);
+    _inflight[cacheKey] = fut;
+    fut.whenComplete(() => _inflight.remove(cacheKey)).ignore();
+    return fut;
+  }
+
+  static Future<Map<String, dynamic>> _fetch(
+      String path, Map<String, String> params, String cacheKey, Duration? ttl) async {
+    try {
+      final uri = Uri.parse('$_base$path').replace(queryParameters: {'api_key': _key, ...params});
+      final r = await http.get(uri).timeout(const Duration(seconds: 15));
+      if (r.statusCode != 200) throw Exception('TMDB ${r.statusCode}');
+      final body = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+      if (ttl != null) TmdbCache.put(cacheKey, body); // لا ننتظر الكتابة
+      return body;
+    } catch (e) {
+      // بدون إنترنت أو الخدمة واقعة: نعرض آخر نسخة محفوظة مهما كان عمرها
+      if (ttl != null) {
+        final stale = TmdbCache.get(cacheKey, ttl, allowStale: true);
+        if (stale != null) return stale;
+      }
+      rethrow;
+    }
+  }
+
+  /// تفاصيل عنوان كاملة بطلب واحد: التفاصيل + المعرّفات الخارجية + الطاقم + المقترحات.
+  /// كل الدوال (extra, cast, imdbId, seasons, collectionOf, similar) تقرأ من هذا الطلب نفسه،
+  /// فيروح طلب واحد فقط للشبكة ثم الباقي من الكاش.
+  static Future<Map<String, dynamic>> _detail(String tmdbId, String type) {
+    final isTv = type == 'series' || type == 'tv';
+    return _get(isTv ? '/tv/$tmdbId' : '/movie/$tmdbId', {
+      'append_to_response':
+          isTv ? 'external_ids,aggregate_credits,recommendations,similar' : 'external_ids,credits,recommendations,similar',
     });
-    final r = await http.get(uri).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw Exception('TMDB ${r.statusCode}');
-    return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
   }
 
   /// نتجاهل التقييم لو أصوات قليلة (يطلع 10.0 وهمي لأفلام جديدة)
@@ -80,7 +132,7 @@ class Tmdb {
   /// عنصر كامل من معرّف TMDB (يستخدم بمزامنة Trakt). type: movie | series
   static Future<MetaItem> byId(String tmdbId, String type) async {
     final t = type == 'series' ? 'tv' : 'movie';
-    return _fromJson(await _get('/$t/$tmdbId'), t);
+    return _fromJson(await _detail(tmdbId, t), t);
   }
 
   static Future<List<MetaItem>> popular(String type) async {
@@ -90,9 +142,10 @@ class Tmdb {
 
   /// إضافات ستريميو تشتغل بمعرّف IMDb (tt...) مو معرّف TMDB، فنحتاج هذا قبل طلب المصادر
   static Future<String?> imdbId(MetaItem m) async {
-    final t = m.type == 'series' ? 'tv' : 'movie';
-    final j = await _get('/$t/${m.id}/external_ids');
-    return j['imdb_id'] as String?;
+    final j = await _detail(m.id, m.type);
+    final ext = j['external_ids'];
+    final id = (ext is Map ? ext['imdb_id'] : null) ?? j['imdb_id'];
+    return (id is String && id.isNotEmpty) ? id : null;
   }
 
   /// من معرّف IMDb (يجي من كتالوجات الإضافات) إلى معرّف TMDB
@@ -105,8 +158,7 @@ class Tmdb {
   /// تقييم وتصنيفات ومدة. يرجع null عند أي فشل (المعلومات اختيارية).
   static Future<TmdbExtra?> extra(String tmdbId, String type) async {
     try {
-      final t = type == 'series' ? 'tv' : 'movie';
-      final j = await _get('/$t/$tmdbId');
+      final j = await _detail(tmdbId, type);
       final votes = (j['vote_count'] as num?)?.toInt() ?? 0;
       final avg = (j['vote_average'] as num?)?.toDouble();
       final epRt = j['episode_run_time'];
@@ -131,7 +183,7 @@ class Tmdb {
   /// أجزاء الفيلم (السلسلة التي ينتمي لها). null لو الفيلم مو ضمن سلسلة.
   static Future<MovieCollection?> collectionOf(String tmdbId) async {
     try {
-      final j = await _get('/movie/$tmdbId');
+      final j = await _detail(tmdbId, 'movie');
       final c = j['belongs_to_collection'];
       if (c is! Map) return null;
       final cj = await _get('/collection/${c['id']}');
@@ -157,7 +209,8 @@ class Tmdb {
   static Future<List<CastMember>> cast(String tmdbId, String type) async {
     try {
       final isTv = type == 'series';
-      final j = await _get(isTv ? '/tv/$tmdbId/aggregate_credits' : '/movie/$tmdbId/credits');
+      final d = await _detail(tmdbId, type);
+      final j = (d[isTv ? 'aggregate_credits' : 'credits'] as Map?) ?? const {};
       final out = <CastMember>[];
       for (final x in (j['cast'] as List? ?? const [])) {
         final m = x as Map<String, dynamic>;
@@ -280,8 +333,24 @@ class Tmdb {
     return v == null ? null : 'https://www.youtube.com/watch?v=${v['key']}';
   }
 
+  /// أعمال مشابهة (توصيات TMDB، وإلا المشابهة) من نفس طلب التفاصيل. فقط اللي لها بوستر.
+  static Future<List<MetaItem>> similar(String tmdbId, String type) async {
+    try {
+      final t = type == 'series' ? 'tv' : 'movie';
+      final d = await _detail(tmdbId, type);
+      List raw = ((d['recommendations'] as Map?)?['results'] as List?) ?? const [];
+      if (raw.isEmpty) raw = ((d['similar'] as Map?)?['results'] as List?) ?? const [];
+      return [
+        for (final x in raw)
+          if (x is Map<String, dynamic> && x['poster_path'] != null) _fromJson(x, t)
+      ].take(20).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
   static Future<List<SeasonInfo>> seasons(String tmdbId) async {
-    final j = await _get('/tv/$tmdbId');
+    final j = await _detail(tmdbId, 'series');
     return [
       for (final s in (j['seasons'] as List? ?? const []))
         if ((s['season_number'] as int) > 0)

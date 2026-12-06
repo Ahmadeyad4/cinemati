@@ -7,6 +7,7 @@ import 'core/addon_store.dart';
 import 'core/download_manager.dart';
 import 'core/progress_store.dart';
 import 'core/skip_store.dart';
+import 'core/tmdb_cache.dart';
 import 'core/trakt.dart';
 import 'core/trakt_sync.dart';
 import 'core/watchlist_store.dart';
@@ -25,6 +26,7 @@ Future<void> main() async {
     await SkipStore.init();
     await WatchlistStore.init();
     await SettingsStore.init();
+    await TmdbCache.init();
     await TraktStore.init();
     await DownloadManager.instance.init();
   } catch (e, st) {

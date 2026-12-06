@@ -50,6 +50,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Future<List<Episode>>? _episodes;
   Future<List<CastMember>>? _cast;
   Future<MovieCollection?>? _collection;
+  Future<List<MetaItem>>? _similar;
 
   MetaItem get item => widget.item;
   bool get isSeries => item.type == 'series';
@@ -86,6 +87,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
       // الممثلين والأجزاء المرتبطة اختيارية: ما ننتظرها
       _cast = Tmdb.cast(tmdb, item.type);
       if (!isSeries) _collection = Tmdb.collectionOf(tmdb);
+      final tmdbId = tmdb;
+      _similar = () async {
+        final list = await Tmdb.similar(tmdbId, item.type);
+        // نستبعد العنوان نفسه وأجزاء سلسلته (لأن لها صفها الخاص)
+        final skip = <String>{tmdbId, item.id};
+        final col = await _collection;
+        if (col != null) skip.addAll(col.parts.map((p) => p.id));
+        return [for (final m in list) if (!skip.contains(m.id)) m];
+      }();
       // التقييم والتصنيفات اختيارية: ما ننتظرها
       Tmdb.extra(tmdb, item.type).then((e) {
         if (mounted) _extra.value = e;
@@ -810,7 +820,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  /// كل أجزاء السلسلة (للأفلام فقط). الجزء المعروض حالياً يظهر باهتاً.
+  /// كل أجزاء السلسلة (للأفلام فقط). الجزء المعروض حالياً بإطار ملوّن،
+  /// والأجزاء التي شاهدتها (من Trakt) تظهر باهتة، مع تقدّمك وزر «الجزء التالي».
   Widget _collectionSection(_Ids ids) {
     final f = _collection;
     if (f == null) return const SizedBox.shrink();
@@ -822,23 +833,118 @@ class _DetailsScreenState extends State<DetailsScreen> {
         if (s.connectionState != ConnectionState.done || c == null || c.parts.length < 2) {
           return const SizedBox.shrink();
         }
+        return ValueListenableBuilder<int>(
+          valueListenable: TraktHistory.version,
+          builder: (context, _, __) {
+            final scheme = Theme.of(context).colorScheme;
+            final loggedIn = Trakt.loggedIn;
+            final watched = loggedIn ? c.parts.where(TraktHistory.isMovieWatched).length : 0;
+            MetaItem? next;
+            if (loggedIn) {
+              for (final p in c.parts) {
+                if (!TraktHistory.isMovieWatched(p)) {
+                  next = p;
+                  break;
+                }
+              }
+            }
+            final finished = loggedIn && next == null;
+            final title = loggedIn
+                ? '${c.name} • شاهدت $watched من ${c.parts.length}'
+                : '${c.name} • ${c.parts.length} أجزاء';
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _sectionTitle(title),
+                if (loggedIn)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(value: watched / c.parts.length, minHeight: 4),
+                    ),
+                  ),
+                if (finished)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    child: Row(
+                      children: const [
+                        Icon(Icons.check_circle, size: 18, color: Color(0xFF66BB6A)),
+                        SizedBox(width: 6),
+                        Text('أنهيت السلسلة كاملة'),
+                      ],
+                    ),
+                  )
+                else if (next != null && next.id != currentId)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FilledButton.tonalIcon(
+                        icon: const Icon(Icons.skip_next),
+                        label: Text(
+                          watched == 0 ? 'ابدأ السلسلة: ${next.name}' : 'الجزء التالي: ${next.name}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => DetailsScreen(item: next!)),
+                        ),
+                      ),
+                    ),
+                  ),
+                SizedBox(
+                  height: posterRowHeight(context),
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    itemCount: c.parts.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 12),
+                    itemBuilder: (_, i) {
+                      final p = c.parts[i];
+                      final card = PosterCard(item: p);
+                      if (p.id != currentId) return card;
+                      // الجزء الحالي: إطار بلون التطبيق
+                      return DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: scheme.primary, width: 2),
+                        ),
+                        child: card,
+                      );
+                    },
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  /// «قد يعجبك»: أعمال مشابهة. يختفي إذا ما في نتائج.
+  Widget _similarSection() {
+    final f = _similar;
+    if (f == null) return const SizedBox.shrink();
+    return FutureBuilder<List<MetaItem>>(
+      future: f,
+      builder: (context, s) {
+        final items = s.data ?? const <MetaItem>[];
+        if (s.connectionState != ConnectionState.done || items.isEmpty) return const SizedBox.shrink();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _sectionTitle('${c.name} • ${c.parts.length} أجزاء'),
+            _sectionTitle('قد يعجبك'),
             SizedBox(
               height: posterRowHeight(context),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                itemCount: c.parts.length,
+                itemCount: items.length,
                 separatorBuilder: (_, __) => const SizedBox(width: 12),
-                itemBuilder: (_, i) {
-                  final p = c.parts[i];
-                  final isCurrent = p.id == currentId;
-                  final card = PosterCard(item: p);
-                  return isCurrent ? Opacity(opacity: 0.45, child: IgnorePointer(child: card)) : card;
-                },
+                itemBuilder: (_, i) => PosterCard(item: items[i]),
               ),
             ),
           ],
@@ -867,6 +973,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             _castSection(),
             if (!isSeries) _collectionSection(ids),
             if (isSeries) _episodesSection(ids, resume),
+            _similarSection(),
           ],
         );
       },
