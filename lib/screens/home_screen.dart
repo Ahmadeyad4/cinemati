@@ -1,6 +1,7 @@
 import '../widgets/update_dialog.dart';
 import 'package:flutter/material.dart';
 import '../core/addon.dart';
+import '../core/addon_search.dart';
 import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
@@ -79,9 +80,10 @@ class HomeScreenState extends State<HomeScreen> {
         child: ListTile(
           leading: const Icon(Icons.extension, size: 32),
           title: const Text('ابدأ بتثبيت إضافات'),
-          subtitle: const Text('الإضافات هي مصادر المحتوى والترجمات. اضغط لتشوف المقترحة.'),
-          trailing: const Icon(Icons.chevron_left),
-          onTap: () async {
+          subtitle: const Text('الإضافات هي مصادر المحتوى والترجمات. اضغط للبحث عنها بالمتصفح.'),
+          trailing: const Icon(Icons.open_in_new),
+          onTap: () => AddonSearch.open(context),
+          onLongPress: () async {
             await Navigator.push(context, MaterialPageRoute(builder: (_) => const DiscoverScreen()));
             setState(_load);
           },

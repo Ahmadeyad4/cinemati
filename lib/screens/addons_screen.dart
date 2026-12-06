@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../core/addon.dart';
+import '../core/addon_search.dart';
 import '../core/addon_store.dart';
 import 'discover_screen.dart';
 
@@ -51,6 +52,11 @@ class _AddonsScreenState extends State<AddonsScreen> {
           TextButton.icon(
             icon: const Icon(Icons.explore),
             label: const Text('اكتشف'),
+            onPressed: () => AddonSearch.open(context), // يفتح المتصفح ببحث عن الإضافات
+          ),
+          TextButton.icon(
+            icon: const Icon(Icons.star_outline),
+            label: const Text('مقترحة'),
             onPressed: () async {
               await Navigator.push(context, MaterialPageRoute(builder: (_) => const DiscoverScreen()));
               setState(() {});
