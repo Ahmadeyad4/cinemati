@@ -101,7 +101,9 @@ class TraktList {
   final int id;
   final String name;
   final int count;
-  const TraktList(this.id, this.name, this.count);
+  final String description;
+  final String privacy; // private | friends | public
+  const TraktList(this.id, this.name, this.count, [this.description = '', this.privacy = 'private']);
 }
 
 class TraktException implements Exception {
@@ -248,7 +250,7 @@ class Trakt {
     }
   }
 
-  static Future<dynamic> _api(String method, String path, {Object? body}) async {
+  static Future<dynamic> _api(String method, String path, {Object? body, String? limitMessage}) async {
     if (!loggedIn) throw TraktException('غير مسجّل دخول');
     await _refreshIfNeeded();
     final r = await _send(method, path, body: body);
@@ -256,6 +258,7 @@ class Trakt {
       await TraktStore.clear();
       throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
     }
+    if (r.statusCode == 420 && limitMessage != null) throw TraktException(limitMessage);
     if (r.statusCode == 420 || r.statusCode == 429) throw TraktException('حدّ Trakt: انتظر قليلاً وجرّب');
     if (r.statusCode < 200 || r.statusCode >= 300) throw TraktException('Trakt ${r.statusCode}');
     if (r.body.isEmpty) return null;
@@ -265,6 +268,8 @@ class Trakt {
   /// طلبات عامة (تستخدمها مزامنة المشاهدة والـ scrobble)
   static Future<dynamic> get(String path) => _api('GET', path);
   static Future<dynamic> post(String path, Object body) => _api('POST', path, body: body);
+  static Future<dynamic> put(String path, Object body) => _api('PUT', path, body: body);
+  static Future<dynamic> delete(String path) => _api('DELETE', path);
 
   // ───────────── مساعدات المعرّفات ─────────────
 
@@ -343,6 +348,8 @@ class Trakt {
           ((x['ids'] as Map)['trakt'] as num).toInt(),
           (x['name'] ?? '').toString(),
           (x['item_count'] as num?)?.toInt() ?? 0,
+          (x['description'] ?? '').toString(),
+          (x['privacy'] ?? 'private').toString(),
         )
     ];
   }
@@ -402,6 +409,52 @@ class Trakt {
   static Future<void> addToList(int listId, MetaItem i) async {
     final b = _body([i]);
     if (b.isEmpty) throw TraktException('هذا العنوان ما له معرّف يدعمه Trakt');
-    await _api('POST', '/users/me/lists/$listId/items', body: b);
+    await _api('POST', '/users/me/lists/$listId/items', body: b, limitMessage: 'وصلت للحد الأعلى لعدد العناصر بهذه القائمة (حدّ حسابك على Trakt)');
+  }
+
+  // ───────────── إدارة القوائم (إنشاء / تعديل / حذف) ─────────────
+
+  static const _limitLists = 'وصلت للحد الأعلى لعدد القوائم بحسابك على Trakt';
+
+  static Future<void> createList(String name, {String description = '', bool isPrivate = true}) async {
+    final n = name.trim();
+    if (n.isEmpty) throw TraktException('اكتب اسم القائمة');
+    await _api('POST', '/users/me/lists',
+        body: {
+          'name': n,
+          'description': description.trim(),
+          'privacy': isPrivate ? 'private' : 'public',
+          'display_numbers': false,
+          'allow_comments': true,
+        },
+        limitMessage: _limitLists);
+  }
+
+  static Future<void> updateList(int listId, {required String name, String description = '', bool isPrivate = true}) async {
+    final n = name.trim();
+    if (n.isEmpty) throw TraktException('اكتب اسم القائمة');
+    await _api('PUT', '/users/me/lists/$listId',
+        body: {
+          'name': n,
+          'description': description.trim(),
+          'privacy': isPrivate ? 'private' : 'public',
+        });
+  }
+
+  /// يحذف القائمة من حسابك على Trakt (مع عناصرها)
+  static Future<void> deleteList(int listId) => _api('DELETE', '/users/me/lists/$listId');
+
+  /// يحذف عنصراً (فيلم أو مسلسل) من قائمة
+  static Future<void> removeFromList(int listId, TraktEntry e) async {
+    final ids = <String, dynamic>{
+      if (e.imdb != null) 'imdb': e.imdb,
+      if (e.tmdb != null) 'tmdb': e.tmdb,
+    };
+    if (ids.isEmpty) throw TraktException('هذا العنصر ما له معرّف يدعمه Trakt');
+    await _api('POST', '/users/me/lists/$listId/items/remove', body: {
+      e.type == 'series' ? 'shows' : 'movies': [
+        {'ids': ids},
+      ],
+    });
   }
 }
