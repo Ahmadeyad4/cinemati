@@ -315,7 +315,7 @@ jobs:
         run: |
           set -o pipefail
           for i in 1 2 3 4; do
-            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=TRAKT_CLIENT_ID=${{ secrets.TRAKT_CLIENT_ID }} --dart-define=TRAKT_CLIENT_SECRET=${{ secrets.TRAKT_CLIENT_SECRET }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} --dart-define=APP_VERSION=${{ steps.ver.outputs.version }} --dart-define=UPDATE_REPO=${{ github.repository }} ${{ steps.ver.outputs.args }} 2>&1 | tee build.log; then exit 0; fi
+            if flutter build apk --release --no-shrink --target-platform android-arm64 -PlibtorrentFlutterAbis=arm64-v8a -PlibtorrentFlutterSkipDownload=true --dart-define=TMDB_KEY=${{ secrets.TMDB_KEY }} --dart-define=TRAKT_CLIENT_ID=${{ secrets.TRAKT_CLIENT_ID }} --dart-define=TRAKT_CLIENT_SECRET=${{ secrets.TRAKT_CLIENT_SECRET }} --dart-define=TRAKT_REDIRECT_URI=${{ vars.TRAKT_REDIRECT_URI }} --dart-define=ADDON_DIRECTORY_URL=${{ vars.ADDON_DIRECTORY_URL }} --dart-define=APP_VERSION=${{ steps.ver.outputs.version }} --dart-define=UPDATE_REPO=${{ github.repository }} ${{ steps.ver.outputs.args }} 2>&1 | tee build.log; then exit 0; fi
             # نعيد المحاولة فقط لو الخطأ من الشبكة (حظر Maven 429 أو فشل تحميل)
             if ! grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not HEAD|Connection reset|timed out|Premature end|Error reading Zip content|SeekableByteChannel|sdkmanager" build.log; then
               echo "خطأ بالكود وليس بالشبكة، ما نعيد المحاولة"
