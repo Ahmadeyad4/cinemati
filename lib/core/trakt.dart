@@ -1,0 +1,287 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'models.dart';
+
+/// تخزين جلسة Trakt محلياً (التوكنات + اسم المستخدم + وقت آخر مزامنة)
+class TraktStore {
+  static late Box _box;
+
+  static Future<void> init() async {
+    _box = await Hive.openBox('trakt');
+  }
+
+  static String get accessToken => _box.get('access', defaultValue: '') as String;
+  static String get refreshToken => _box.get('refresh', defaultValue: '') as String;
+  static int get expiresAt => (_box.get('expiresAt', defaultValue: 0) as num).toInt();
+  static String get username => _box.get('user', defaultValue: '') as String;
+  static int get lastSync => (_box.get('lastSync', defaultValue: 0) as num).toInt();
+  static Future<void> setLastSync(int v) => _box.put('lastSync', v);
+  static Future<void> setUsername(String v) => _box.put('user', v);
+
+  static Future<void> saveTokens(Map j) async {
+    final created = (j['created_at'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final ttl = (j['expires_in'] as num?)?.toInt() ?? 7776000;
+    await _box.put('access', j['access_token'] as String);
+    await _box.put('refresh', j['refresh_token'] as String);
+    await _box.put('expiresAt', (created + ttl) * 1000);
+  }
+
+  static Future<void> clear() => _box.clear();
+}
+
+class DeviceCode {
+  final String deviceCode;
+  final String userCode;
+  final String url;
+  final int expiresIn;
+  final int interval;
+  const DeviceCode(this.deviceCode, this.userCode, this.url, this.expiresIn, this.interval);
+}
+
+/// عنصر راجع من Trakt (فيلم أو مسلسل) بمعرّفاته
+class TraktEntry {
+  final String type; // movie | series (بنفس تسمية التطبيق)
+  final String title;
+  final int? year;
+  final int? tmdb;
+  final String? imdb;
+  final int listedAt; // ms
+  const TraktEntry(this.type, this.title, this.year, this.tmdb, this.imdb, this.listedAt);
+
+  /// المفاتيح المحتملة لهذا العنصر بنفس صيغة WatchlistStore
+  List<String> get keys => [
+        if (tmdb != null) '$type:tmdb:$tmdb',
+        if (imdb != null) '$type:id:$imdb',
+      ];
+}
+
+class TraktList {
+  final int id;
+  final String name;
+  final int count;
+  const TraktList(this.id, this.name, this.count);
+}
+
+class TraktException implements Exception {
+  final String message;
+  TraktException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// Trakt API. المفاتيح تتمرر وقت البناء:
+/// --dart-define=TRAKT_CLIENT_ID=xxx --dart-define=TRAKT_CLIENT_SECRET=yyy
+class Trakt {
+  static const clientId = String.fromEnvironment('TRAKT_CLIENT_ID');
+  static const clientSecret = String.fromEnvironment('TRAKT_CLIENT_SECRET');
+  static const _base = 'https://api.trakt.tv';
+
+  static bool get configured => clientId.isNotEmpty && clientSecret.isNotEmpty;
+  static bool get loggedIn => TraktStore.accessToken.isNotEmpty;
+
+  static Map<String, String> _headers({bool auth = true}) => {
+        'Content-Type': 'application/json',
+        'trakt-api-version': '2',
+        'trakt-api-key': clientId,
+        if (auth && loggedIn) 'Authorization': 'Bearer ${TraktStore.accessToken}',
+      };
+
+  static Future<http.Response> _send(String method, String path, {Object? body, bool auth = true}) async {
+    final uri = Uri.parse('$_base$path');
+    final req = http.Request(method, uri)..headers.addAll(_headers(auth: auth));
+    if (body != null) req.body = jsonEncode(body);
+    final streamed = await req.send().timeout(const Duration(seconds: 20));
+    return http.Response.fromStream(streamed);
+  }
+
+  // ───────────── تسجيل الدخول (Device Code) ─────────────
+
+  static Future<DeviceCode> startLogin() async {
+    if (!configured) throw TraktException('مفاتيح Trakt غير موجودة بالبناء');
+    final r = await _send('POST', '/oauth/device/code', body: {'client_id': clientId}, auth: false);
+    if (r.statusCode != 200) throw TraktException('Trakt ${r.statusCode}');
+    final j = jsonDecode(r.body) as Map;
+    return DeviceCode(
+      j['device_code'] as String,
+      j['user_code'] as String,
+      j['verification_url'] as String? ?? 'https://trakt.tv/activate',
+      (j['expires_in'] as num).toInt(),
+      (j['interval'] as num?)?.toInt() ?? 5,
+    );
+  }
+
+  /// ينتظر المستخدم يفعّل الرمز. يرجع true عند النجاح، false عند الإلغاء.
+  static Future<bool> pollLogin(DeviceCode c, {required bool Function() cancelled}) async {
+    var interval = c.interval;
+    final deadline = DateTime.now().add(Duration(seconds: c.expiresIn));
+    while (DateTime.now().isBefore(deadline)) {
+      await Future.delayed(Duration(seconds: interval));
+      if (cancelled()) return false;
+      final r = await _send(
+        'POST',
+        '/oauth/device/token',
+        body: {'code': c.deviceCode, 'client_id': clientId, 'client_secret': clientSecret},
+        auth: false,
+      );
+      switch (r.statusCode) {
+        case 200:
+          await TraktStore.saveTokens(jsonDecode(r.body) as Map);
+          try {
+            final u = await _send('GET', '/users/settings');
+            final name = ((jsonDecode(u.body) as Map)['user'] as Map)['username'] as String?;
+            if (name != null) await TraktStore.setUsername(name);
+          } catch (_) {}
+          return true;
+        case 400: // لسا ما فعّل
+          break;
+        case 429: // بطّئ
+          interval += 1;
+          break;
+        case 404:
+        case 409:
+          throw TraktException('الرمز غير صحيح أو مستخدم');
+        case 410:
+          throw TraktException('انتهت صلاحية الرمز، جرّب مرة ثانية');
+        case 418:
+          throw TraktException('تم رفض التفعيل');
+        default:
+          throw TraktException('Trakt ${r.statusCode}');
+      }
+    }
+    throw TraktException('انتهت صلاحية الرمز، جرّب مرة ثانية');
+  }
+
+  static Future<void> logout() async {
+    final t = TraktStore.accessToken;
+    if (t.isNotEmpty) {
+      try {
+        await _send('POST', '/oauth/revoke', body: {'token': t, 'client_id': clientId, 'client_secret': clientSecret}, auth: false);
+      } catch (_) {}
+    }
+    await TraktStore.clear();
+  }
+
+  static Future<void> _refreshIfNeeded() async {
+    if (!loggedIn) return;
+    final soon = DateTime.now().millisecondsSinceEpoch + const Duration(days: 2).inMilliseconds;
+    if (TraktStore.expiresAt > soon) return;
+    final r = await _send(
+      'POST',
+      '/oauth/token',
+      body: {
+        'refresh_token': TraktStore.refreshToken,
+        'client_id': clientId,
+        'client_secret': clientSecret,
+        'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob',
+        'grant_type': 'refresh_token',
+      },
+      auth: false,
+    );
+    if (r.statusCode == 200) {
+      await TraktStore.saveTokens(jsonDecode(r.body) as Map);
+    } else if (r.statusCode == 401 || r.statusCode == 400) {
+      await TraktStore.clear(); // انتهت الجلسة، لازم يسجل دخول من جديد
+      throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
+    }
+  }
+
+  static Future<dynamic> _api(String method, String path, {Object? body}) async {
+    if (!loggedIn) throw TraktException('غير مسجّل دخول');
+    await _refreshIfNeeded();
+    final r = await _send(method, path, body: body);
+    if (r.statusCode == 401) {
+      await TraktStore.clear();
+      throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
+    }
+    if (r.statusCode == 420 || r.statusCode == 429) throw TraktException('حدّ Trakt: انتظر قليلاً وجرّب');
+    if (r.statusCode < 200 || r.statusCode >= 300) throw TraktException('Trakt ${r.statusCode}');
+    if (r.body.isEmpty) return null;
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  }
+
+  // ───────────── مساعدات المعرّفات ─────────────
+
+  static Map<String, dynamic>? _ids(MetaItem i) {
+    if (i.isTmdb) {
+      final n = int.tryParse(i.id);
+      return n == null ? null : {'tmdb': n};
+    }
+    return i.id.startsWith('tt') ? {'imdb': i.id} : null;
+  }
+
+  static Map<String, List> _body(Iterable<MetaItem> items) {
+    final movies = <Map>[], shows = <Map>[];
+    for (final i in items) {
+      final ids = _ids(i);
+      if (ids == null) continue;
+      (i.type == 'series' ? shows : movies).add({'ids': ids});
+    }
+    return {
+      if (movies.isNotEmpty) 'movies': movies,
+      if (shows.isNotEmpty) 'shows': shows,
+    };
+  }
+
+  static List<TraktEntry> _entries(dynamic data) {
+    final out = <TraktEntry>[];
+    for (final x in (data as List? ?? const [])) {
+      if (x is! Map) continue;
+      final t = x['type'];
+      if (t != 'movie' && t != 'show') continue;
+      final m = x[t] as Map?;
+      if (m == null) continue;
+      final ids = (m['ids'] as Map?) ?? const {};
+      out.add(TraktEntry(
+        t == 'show' ? 'series' : 'movie',
+        (m['title'] ?? '').toString(),
+        (m['year'] as num?)?.toInt(),
+        (ids['tmdb'] as num?)?.toInt(),
+        ids['imdb'] as String?,
+        DateTime.tryParse('${x['listed_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0,
+      ));
+    }
+    return out;
+  }
+
+  // ───────────── المفضلة (Watchlist) ─────────────
+
+  static Future<List<TraktEntry>> watchlist() async => _entries(await _api('GET', '/sync/watchlist?extended=min'));
+
+  static Future<void> addAllToWatchlist(Iterable<MetaItem> items) async {
+    final b = _body(items);
+    if (b.isNotEmpty) await _api('POST', '/sync/watchlist', body: b);
+  }
+
+  /// يرسل تغيير واحد بالخلفية. أي فشل يتجاهل (المزامنة القادمة تلحقه).
+  static void pushWatchlist(MetaItem i, bool add) {
+    if (!loggedIn) return;
+    final b = _body([i]);
+    if (b.isEmpty) return;
+    _api('POST', add ? '/sync/watchlist' : '/sync/watchlist/remove', body: b).catchError((_) {});
+  }
+
+  // ───────────── القوائم المخصصة ─────────────
+
+  static Future<List<TraktList>> lists() async {
+    final data = await _api('GET', '/users/me/lists') as List;
+    return [
+      for (final x in data)
+        TraktList(
+          ((x['ids'] as Map)['trakt'] as num).toInt(),
+          (x['name'] ?? '').toString(),
+          (x['item_count'] as num?)?.toInt() ?? 0,
+        )
+    ];
+  }
+
+  static Future<List<TraktEntry>> listItems(int listId) async =>
+      _entries(await _api('GET', '/users/me/lists/$listId/items?extended=min'));
+
+  static Future<void> addToList(int listId, MetaItem i) async {
+    final b = _body([i]);
+    if (b.isEmpty) throw TraktException('هذا العنوان ما له معرّف يدعمه Trakt');
+    await _api('POST', '/users/me/lists/$listId/items', body: b);
+  }
+}
