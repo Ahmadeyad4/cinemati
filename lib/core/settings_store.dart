@@ -62,6 +62,12 @@ class SettingsStore {
   static int get lastUpdateCheck => (_box.get('lastUpdateCheck', defaultValue: 0) as num).toInt();
   static Future<void> setLastUpdateCheck(int v) => _box.put('lastUpdateCheck', v);
 
+  /// الحساب (محلي على الجهاز): الاسم ومسار الصورة
+  static String get profileName => _box.get('profileName', defaultValue: '') as String;
+  static Future<void> setProfileName(String v) => _box.put('profileName', v);
+  static String get profilePhoto => _box.get('profilePhoto', defaultValue: '') as String;
+  static Future<void> setProfilePhoto(String v) => _box.put('profilePhoto', v);
+
   /// تنبيه التورنت (يظهر مرة وحدة)
   static bool get torrentNoticeSeen => _box.get('torrentNotice', defaultValue: false) as bool;
   static Future<void> setTorrentNoticeSeen() => _box.put('torrentNotice', true);

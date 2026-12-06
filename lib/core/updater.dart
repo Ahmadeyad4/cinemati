@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -80,64 +82,129 @@ class Updater {
       size: size,
     );
   }
+}
 
-  /// يحمّل الـ APK بنفسنا (بدون مكتبة ota_update اللي كانت تنهار) ويفتح شاشة التثبيت.
-  /// يرجع null لو انفتحت شاشة التثبيت، أو نص الخطأ.
-  static Future<String?> install(UpdateInfo u, void Function(double? progress) onProgress) async {
+/// تحميل التحديث بالخلفية مع تحكم: إيقاف مؤقت / استمرار / إيقاف.
+/// الملف الجزئي يبقى على القرص دايماً والتحميل يكمل منه (Range)، فالنت الضعيف أو الإيقاف ما يرجّع من الصفر.
+class UpdateDownload {
+  final UpdateInfo info;
+  UpdateDownload(this.info);
+
+  final progress = ValueNotifier<double?>(null);
+  final status = ValueNotifier<String>('جاري البدء...');
+  final paused = ValueNotifier<bool>(false);
+  bool _cancelled = false;
+  http.Client? _client;
+  Completer<void>? _wake;
+
+  bool get cancelled => _cancelled;
+
+  void pause() {
+    if (paused.value || _cancelled) return;
+    paused.value = true;
+    status.value = 'متوقف مؤقتاً';
+    _client?.close(); // يقطع الاتصال الحالي، والجزء المحمّل يبقى
+  }
+
+  void resume() {
+    if (!paused.value) return;
+    paused.value = false;
+    status.value = 'جاري الاستكمال...';
+    _wake?.complete();
+  }
+
+  /// إيقاف: ما نحذف الملف الجزئي، فالمرة الجاية يكمل من نفس المكان
+  void cancel() {
+    _cancelled = true;
+    _client?.close();
+    _wake?.complete();
+  }
+
+  Future<void> _waitResume() {
+    _wake = Completer<void>();
+    return _wake!.future;
+  }
+
+  /// يرجع null لو انفتحت شاشة التثبيت، 'cancelled' لو أُوقف، أو نص الخطأ
+  Future<String?> run() async {
     try {
+      final u = info;
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/cinemati-${u.version}.apk');
-      if (await file.exists()) await file.delete();
+      final total = u.size ?? 0;
+      if (total > 0 && await file.exists() && await file.length() > total) await file.delete();
 
-      // تحميل قابل للاستكمال: لو انقطع الاتصال نعيد ونكمل من نفس المكان (حتى 8 محاولات)
-      final total0 = u.size ?? 0;
-      var got = 0, lastPct = -1, attempt = 0;
-      Object? lastErr;
+      var attempt = 0;
+      var lastPct = -1;
       while (true) {
-        if (total0 > 0 && got >= total0) break;
-        if (++attempt > 8) return 'فشل التحميل بسبب الاتصال: $lastErr';
+        if (_cancelled) return 'cancelled';
+        if (paused.value) {
+          await _waitResume();
+          continue;
+        }
+        final got = await file.exists() ? await file.length() : 0;
+        if (total > 0 && got >= total) break;
+
         final client = http.Client();
+        _client = client;
         try {
           final req = http.Request('GET', Uri.parse(u.url));
           if (got > 0) req.headers['Range'] = 'bytes=$got-';
           final resp = await client.send(req).timeout(const Duration(seconds: 30));
+          if (resp.statusCode == 416) {
+            // الملف الجزئي غير صالح: نبدأ من جديد
+            await file.delete();
+            continue;
+          }
           if (resp.statusCode != 200 && resp.statusCode != 206) {
             return 'فشل التحميل (${resp.statusCode})';
           }
           var mode = FileMode.append;
+          var base = got;
           if (resp.statusCode == 200 && got > 0) {
-            // السيرفر تجاهل Range: نبدأ من الصفر
-            got = 0;
+            base = 0; // السيرفر تجاهل Range
             mode = FileMode.write;
           }
-          final total = total0 > 0 ? total0 : (got + (resp.contentLength ?? 0));
+          final len = total > 0 ? total : (base + (resp.contentLength ?? 0));
+          status.value = 'جاري التحميل';
+          attempt = 0;
           final sink = file.openWrite(mode: mode);
+          var read = base;
           try {
             await for (final chunk in resp.stream.timeout(const Duration(seconds: 30))) {
+              if (paused.value || _cancelled) break;
               sink.add(chunk);
-              got += chunk.length;
-              if (total > 0) {
-                final pct = (got * 100 ~/ total).clamp(0, 100);
+              read += chunk.length;
+              if (len > 0) {
+                final pct = (read * 100 ~/ len).clamp(0, 100);
                 if (pct != lastPct) {
                   lastPct = pct;
-                  onProgress(pct / 100);
+                  progress.value = pct / 100;
                 }
               }
             }
+            await sink.flush();
           } finally {
             await sink.close();
           }
-          if (total0 == 0) break; // ما نعرف الحجم: نعتبره اكتمل
-        } catch (e) {
-          lastErr = e;
-          await Future.delayed(const Duration(seconds: 2));
+          if (total == 0 && !paused.value && !_cancelled) break; // ما نعرف الحجم: نعتبره اكتمل
+        } catch (_) {
+          if (paused.value || _cancelled) continue;
+          // نت ضعيف أو انقطع: نعيد ونكمل من نفس المكان، بدون حد للمحاولات
+          attempt++;
+          status.value = 'الاتصال ضعيف... إعادة المحاولة';
+          await Future.delayed(Duration(seconds: math.min(2 * attempt, 10)));
         } finally {
           client.close();
+          _client = null;
         }
       }
-      if (total0 > 0 && await file.length() != total0) {
-        return 'التحميل ما اكتمل، جرّب مرة ثانية';
+      if (_cancelled) return 'cancelled';
+      if (total > 0 && await file.length() != total) {
+        await file.delete();
+        return 'التحميل تالف، جرّب مرة ثانية';
       }
+      status.value = 'جاري فتح التثبيت...';
 
       final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
       if (r.type == ResultType.done) return null;
