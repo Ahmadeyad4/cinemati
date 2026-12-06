@@ -73,6 +73,13 @@ jobs:
       - name: Set app label
         run: sed -i 's|android:label="[^"]*"|android:label="سينماتي"|' android/app/src/main/AndroidManifest.xml
 
+      # أيقونة التطبيق: مجلد android_res بالمستودع يطابق هيكل res ويستبدل الأيقونة الافتراضية
+      - name: Apply app icon
+        run: |
+          if [ -d android_res ]; then
+            cp -r android_res/. android/app/src/main/res/
+          fi
+
       # بعض الإضافات (file_picker) مبنية على android-34 وتحتاج 36 أو أعلى
       # يسجّل التطبيق كمعالج لروابط stremio:// حتى يظهر بقائمة "فتح باستخدام"
       - name: Register stremio:// deep link
