@@ -10,6 +10,7 @@ import '../widgets/hero_banner.dart';
 import '../widgets/poster_row.dart';
 import '../widgets/watchlist_row.dart';
 import 'discover_screen.dart';
+import 'settings_screen.dart';
 
 class _RowData {
   final String title;
@@ -106,13 +107,13 @@ class HomeScreenState extends State<HomeScreen> {
             surfaceTintColor: Colors.transparent,
             title: const Text('سينماتي', style: TextStyle(fontWeight: FontWeight.w800)),
             actions: [
-              PopupMenuButton<String>(
-                onSelected: (v) {
-                  if (v == 'update') checkForUpdate(context, manual: true);
+              IconButton(
+                tooltip: 'الإعدادات',
+                icon: const Icon(Icons.settings),
+                onPressed: () async {
+                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+                  if (mounted) reload(); // ممكن تغيّرت الإضافات
                 },
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'update', child: Text('التحقق من تحديث')),
-                ],
               ),
             ],
           ),
