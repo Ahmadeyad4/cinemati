@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:libtorrent_flutter/libtorrent_flutter.dart';
+import 'package:path_provider/path_provider.dart';
 import 'models.dart' show StreamItem;
 import 'settings_store.dart';
 
@@ -18,7 +19,15 @@ class TorrentService {
 
   static Future<void> _ensureInit() async {
     if (_inited) return;
-    await LibtorrentFlutter.init();
+    // المكتبة تحفظ افتراضياً بمجلد مؤقت (يتمسح)؛ نخلي الافتراضي مجلد دائم حتى لو فشل تحديد المسار لكل تورنت
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final def = Directory('${docs.path}/torrent_data');
+      await def.create(recursive: true);
+      await LibtorrentFlutter.init(defaultSavePath: def.path);
+    } catch (_) {
+      await LibtorrentFlutter.init();
+    }
     _inited = true;
     try {
       TorrentDownloader.applyUploadLimit();
@@ -157,11 +166,17 @@ class TorrentDownloader {
   static Future<(int, String)> add(String magnet, String dir) async {
     await TorrentService._ensureInit();
     await Directory(dir).create(recursive: true);
+    // مسار الحفظ بالمكتبة معامل ثاني موضعي addMagnet(magnet, path) وليس مُسمّى.
+    // كان الكود القديم يستخدم savePath: فيفشل ويحفظ بالمجلد المؤقت، وهذا سبب ضياع التقدم عند إعادة فتح التطبيق.
+    try {
+      final id = _e.addMagnet(magnet, dir) as int;
+      return (id, dir);
+    } catch (_) {}
     try {
       final id = _e.addMagnet(magnet, savePath: dir) as int;
       return (id, dir);
     } catch (_) {
-      // نسخة المكتبة ما تقبل savePath: نضيفه عادي ونقرأ مكان الحفظ منها
+      // نسخة المكتبة ما تقبل مسار: نضيفه عادي (المسار الافتراضي صار دائماً) ونقرأ مكان الحفظ منها
       final id = LibtorrentFlutter.instance.addMagnet(magnet);
       var used = dir;
       try {
@@ -345,6 +360,15 @@ class TorrentDownloader {
         return;
       } catch (_) {}
     }
+  }
+
+  /// يفرّغ التورنت من المحرك مع إبقاء الملفات (عكس disposeTorrent اللي يحذفها)
+  static void release(int id) {
+    try {
+      _e.removeTorrent(id, deleteFiles: false);
+      return;
+    } catch (_) {}
+    pause(id);
   }
 
   static void pause(int id) {

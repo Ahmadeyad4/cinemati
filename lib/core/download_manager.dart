@@ -236,14 +236,17 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// يفرّغ مقبض التورنت بالمحرك. لو المجلد مشترك مع حلقات ثانية نوقفه بس (حتى ما تنحذف ملفاتها)
-  void _releaseEngine(DownloadRecord r, int? tid) {
+  void _releaseEngine(DownloadRecord r, int? tid, {bool keepFiles = false}) {
     final h = _hashOf(r.url);
     if (_sharedDir(r)) {
       if (tid != null) TorrentDownloader.pause(tid);
       return;
     }
     final t = tid ?? _engineByHash[h];
-    if (t != null) TorrentService.stop(t);
+    if (t != null) {
+      // stop = disposeTorrent يحذف الملفات؛ عند الفشل نبقيها حتى تكمل المحاولة من نفس التقدم
+      keepFiles ? TorrentDownloader.release(t) : TorrentService.stop(t);
+    }
     _engineByHash.remove(h);
     _dirByHash.remove(h);
   }
@@ -516,11 +519,13 @@ class DownloadManager extends ChangeNotifier {
 
   void _fail(DownloadRecord r) {
     final tid = _tids.remove(r.id);
-    _releaseEngine(r, tid);
+    _releaseEngine(r, tid, keepFiles: true);
     r.status = TaskStatus.failed.index;
     _persist(r);
     _pump();
   }
+
+  int _lastSave = 0;
 
   void _tick() {
     var changed = false;
@@ -541,7 +546,8 @@ class DownloadManager extends ChangeNotifier {
       }
       if (!s.hasMetadata) {
         final t = _launchedAt[r.id];
-        if (t != null && now.difference(t) > const Duration(minutes: 5)) {
+        // لو التنزيل عنده تقدم محفوظ (إعادة فتح) ما نفشّله: نبقى ننتظر المصادر بدل ما نخسر الاستمرار
+        if (t != null && r.progress <= 0 && now.difference(t) > const Duration(minutes: 5)) {
           _fail(r); // ما لكينا مصادر
           n--;
           changed = true;
@@ -583,7 +589,10 @@ class DownloadManager extends ChangeNotifier {
       // بعد تبديل الملف داخل نفس التورنت (حزمة موسم) قد تبقى قراءة "مكتمل" قديمة لثواني
       final settled = now.difference(_selectedAt[r.id] ?? now).inSeconds >= 5;
       final stale = !settled && s.progress >= 0.999;
-      if (!stale) r.progress = s.progress;
+      // بعد إعادة التشغيل المحرك يفحص الملفات الموجودة أولاً ويعطي 0% مؤقتاً: نبقي التقدم المحفوظ ولا ننزل عنه
+      final restoring = now.difference(_launchedAt[r.id] ?? now) < const Duration(minutes: 3) &&
+          s.progress + 0.02 < r.progress;
+      if (!stale && !restoring) r.progress = s.progress;
       changed = true;
 
       measured++;
@@ -592,6 +601,15 @@ class DownloadManager extends ChangeNotifier {
       if (s.finished && !stale) _completeTorrent(r, tid);
     }
     if (changed) notifyListeners();
+
+    // نحفظ التقدم كل 10 ثواني (قبل كان ما ينحفظ، فيرجع 0% بعد إغلاق التطبيق)
+    final nowMs = now.millisecondsSinceEpoch;
+    if (n > 0 && nowMs - _lastSave > 10000) {
+      _lastSave = nowMs;
+      for (final r in _records.values) {
+        if (r.isTorrent && _tids.containsKey(r.id) && !r.isComplete) _persist(r);
+      }
+    }
 
     if (n > 0) {
       final text = measured == 0
@@ -831,6 +849,16 @@ class DownloadManager extends ChangeNotifier {
   }
 
   Future<void> retry(DownloadRecord r) async {
+    // تورنت فاشل وعنده ملفات: نكمّل من نفس المكان بدل ما نحذف كل شي ونبدأ من الصفر
+    if (r.isTorrent && r.saveDir != null && !r.isComplete) {
+      r.status = TaskStatus.enqueued.index;
+      r.queued = false;
+      r.waitingWifi = !_netAllowed;
+      _persist(r);
+      notifyListeners();
+      _pump();
+      return;
+    }
     final url = r.url, title = r.title, videoId = r.videoId, type = r.type;
     final idx = r.fileIdx;
     await remove(r);
