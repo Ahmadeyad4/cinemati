@@ -7,6 +7,7 @@ import '../core/season_download.dart';
 import '../core/tmdb.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_ratings.dart';
 import '../core/watchlist_store.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/shimmer.dart';
@@ -328,23 +329,8 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _watchBtn({required bool labeled, _Ids? ids}) => Row(mainAxisSize: MainAxisSize.min, children: [
+  Widget _watchBtn({required bool labeled}) => Row(mainAxisSize: MainAxisSize.min, children: [
         _watchBtnBase(labeled: labeled),
-        if (Trakt.loggedIn && ids != null && !isSeries) ...[
-          const SizedBox(width: 8),
-          ValueListenableBuilder<int>(
-            valueListenable: TraktHistory.version,
-            builder: (_, __, ___) {
-              final w = TraktHistory.isMovieWatched(item);
-              return IconButton.filledTonal(
-                tooltip: w ? 'شفته (اضغط لإلغاء العلامة)' : 'علّم كمشاهَد',
-                icon: Icon(w ? Icons.check_circle : Icons.check_circle_outline,
-                    color: w ? const Color(0xFF66BB6A) : null),
-                onPressed: () => _toggleMovieWatched(ids),
-              );
-            },
-          ),
-        ],
         if (Trakt.loggedIn) ...[
           const SizedBox(width: 8),
           IconButton.filledTonal(
@@ -375,7 +361,77 @@ class _DetailsScreenState extends State<DetailsScreen> {
         },
       );
 
-  Widget _buttons(_Ids ids) {
+  /// أزرار Trakt: "شفته" (للأفلام) وتقييمك
+  Widget _traktActions(_Ids ids) {
+    final tmdb = ids.tmdb ?? (item.isTmdb ? item.id : null);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Wrap(spacing: 8, runSpacing: 8, children: [
+        if (!isSeries)
+          ValueListenableBuilder<int>(
+            valueListenable: TraktHistory.version,
+            builder: (_, __, ___) {
+              final w = TraktHistory.isMovieWatched(item);
+              return FilledButton.tonalIcon(
+                icon: Icon(w ? Icons.check_circle : Icons.check_circle_outline,
+                    color: w ? const Color(0xFF66BB6A) : null),
+                label: Text(w ? 'شفته' : 'علّم كمشاهَد'),
+                onPressed: () => _toggleMovieWatched(ids),
+              );
+            },
+          ),
+        ValueListenableBuilder<int>(
+          valueListenable: TraktRatings.version,
+          builder: (_, __, ___) {
+            final r = TraktRatings.ratingFor(type: item.type, imdb: ids.imdb, tmdb: tmdb);
+            return FilledButton.tonalIcon(
+              icon: Icon(r == null ? Icons.star_outline : Icons.star, color: r == null ? null : Colors.amber),
+              label: Text(r == null ? 'قيّم' : 'تقييمك $r/10'),
+              onPressed: () => _rate(ids),
+            );
+          },
+        ),
+      ]),
+    );
+  }
+
+  /// نافذة اختيار تقييمك من 1 إلى 10 (وإزالته)
+  Future<void> _rate(_Ids ids) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final tmdb = ids.tmdb ?? (item.isTmdb ? item.id : null);
+    final cur = TraktRatings.ratingFor(type: item.type, imdb: ids.imdb, tmdb: tmdb);
+    final v = await showModalBottomSheet<int>(
+      context: context,
+      builder: (c) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('قيّم ${item.name}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (var i = 1; i <= 10; i++)
+                ChoiceChip(label: Text('$i'), selected: cur == i, onSelected: (_) => Navigator.pop(c, i)),
+            ]),
+            if (cur != null)
+              TextButton(onPressed: () => Navigator.pop(c, 0), child: const Text('إزالة التقييم')),
+          ]),
+        ),
+      ),
+    );
+    if (v == null) return;
+    try {
+      await TraktRatings.set(type: item.type, imdb: ids.imdb, tmdb: tmdb, rating: v == 0 ? null : v);
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('تعذر إرسال التقييم: $e')));
+    }
+  }
+
+  Widget _buttons(_Ids ids) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [_buttonsRow(ids), if (Trakt.loggedIn) _traktActions(ids)],
+      );
+
+  Widget _buttonsRow(_Ids ids) {
     if (isSeries) {
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -396,7 +452,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          _watchBtn(labeled: false, ids: ids),
+          _watchBtn(labeled: false),
           const SizedBox(width: 8),
           IconButton.filledTonal(
             tooltip: 'تنزيل',

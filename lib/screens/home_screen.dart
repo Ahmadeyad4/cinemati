@@ -6,6 +6,7 @@ import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../core/trakt.dart';
+import '../core/trakt_history.dart';
 import '../core/trakt_sync.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/hero_banner.dart';
@@ -67,6 +68,12 @@ class HomeScreenState extends State<HomeScreen> {
   Future<List<_RowData>> _loadTraktRows() async {
     final rows = <_RowData>[];
     if (!Trakt.loggedIn) return rows;
+    if (TraktStore.homeCalendar) {
+      try {
+        final cal = await Trakt.calendar();
+        if (cal.isNotEmpty) rows.add(_RowData('حلقات قادمة هذا الأسبوع', _calendarItems(cal)));
+      } catch (_) {}
+    }
     try {
       if (TraktStore.homeRecs) {
         rows.add(_RowData('ترشيحات Trakt • أفلام', _traktRecs('movie')));
@@ -84,14 +91,41 @@ class HomeScreenState extends State<HomeScreen> {
     return rows;
   }
 
+  /// نشيل الأفلام المشاهدة (إذا الخيار شغّال) قبل ما نجيب بياناتها من TMDB
+  List<TraktEntry> _visible(List<TraktEntry> e) =>
+      TraktStore.homeHideWatched ? [for (final x in e) if (!TraktHistory.isEntryWatched(x)) x] : e;
+
   Future<List<MetaItem>> _traktRecs(String type) async {
-    final e = await Trakt.recommendations(type);
+    final e = _visible(await Trakt.recommendations(type));
     return [for (final r in await TraktSync.resolve(e)) r.value];
   }
 
   Future<List<MetaItem>> _traktList(int id) async {
-    final e = await Trakt.listItems(id);
+    final e = _visible(await Trakt.listItems(id));
     return [for (final r in await TraktSync.resolve(e.take(20).toList())) r.value];
+  }
+
+  /// بوستر المسلسل مع رقم الحلقة وتاريخها مكان السنة (مثل: S2E5 · 12/9)
+  Future<List<MetaItem>> _calendarItems(List<TraktCalendarItem> cal) async {
+    final res = await TraktSync.resolve([for (final c in cal) c.show]);
+    final out = <MetaItem>[];
+    for (final r in res) {
+      final c = cal.firstWhere((x) => identical(x.show, r.key));
+      final d = c.airs.toLocal();
+      final m = r.value;
+      out.add(MetaItem(
+        id: m.id,
+        type: m.type,
+        name: m.name,
+        poster: m.poster,
+        background: m.background,
+        description: m.description,
+        year: 'S${c.season}E${c.number} · ${d.day}/${d.month}',
+        rating: m.rating,
+        isTmdb: m.isTmdb,
+      ));
+    }
+    return out;
   }
 
   /// كل كتالوج من كل إضافة مثبّتة يصير صف

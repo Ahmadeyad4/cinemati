@@ -5,6 +5,7 @@ import '../core/account.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_ratings.dart';
 import '../core/trakt_sync.dart';
 import '../widgets/poster_row.dart';
 
@@ -23,6 +24,8 @@ class _TraktScreenState extends State<TraktScreen> {
   Future<List<TraktList>>? _lists;
   Set<int> _home = TraktStore.homeLists.toSet(); // القوائم المعروضة بالرئيسية
   bool _recs = TraktStore.homeRecs;
+  bool _cal = TraktStore.homeCalendar;
+  bool _hide = TraktStore.homeHideWatched;
 
   @override
   void initState() {
@@ -75,11 +78,14 @@ class _TraktScreenState extends State<TraktScreen> {
   Future<void> _logout() async {
     await Trakt.logout();
     TraktHistory.reset(); // نمسح كاش المشاهدة الخاص بالحساب
+    TraktRatings.reset();
     if (mounted) {
       setState(() {
         _lists = null;
         _home = {};
         _recs = false;
+        _cal = false;
+        _hide = true;
       });
     }
   }
@@ -139,6 +145,30 @@ class _TraktScreenState extends State<TraktScreen> {
           onChanged: (v) {
             setState(() => _recs = v);
             TraktStore.setHomeRecs(v);
+          },
+        ),
+      ),
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.event),
+          title: const Text('حلقات قادمة بالرئيسية'),
+          subtitle: const Text('مسلسلاتك اللي تتابعها: أقرب حلقة خلال 7 أيام'),
+          value: _cal,
+          onChanged: (v) {
+            setState(() => _cal = v);
+            TraktStore.setHomeCalendar(v);
+          },
+        ),
+      ),
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.visibility_off_outlined),
+          title: const Text('إخفاء الأفلام اللي شفتها'),
+          subtitle: const Text('من ترشيحات Trakt وقوائمك بالرئيسية'),
+          value: _hide,
+          onChanged: (v) {
+            setState(() => _hide = v);
+            TraktStore.setHomeHideWatched(v);
           },
         ),
       ),
