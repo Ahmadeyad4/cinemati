@@ -12,6 +12,7 @@ import '../core/trakt_sync.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/hero_banner.dart';
 import '../widgets/poster_row.dart';
+import '../widgets/up_next_row.dart';
 import '../widgets/watchlist_row.dart';
 import 'discover_screen.dart';
 import 'settings_screen.dart';
@@ -109,7 +110,7 @@ class HomeScreenState extends State<HomeScreen> {
     return rows;
   }
 
-  /// نشيل الأفلام المشاهدة (إذا الخيار شغّال) قبل ما نجيب بياناتها من TMDB
+  /// نشيل الأفلام المشاهدة والمسلسلات المكتملة (إذا الخيار شغّال) قبل ما نجيب بياناتها من TMDB
   List<TraktEntry> _visible(List<TraktEntry> e) =>
       TraktStore.homeHideWatched ? [for (final x in e) if (!TraktHistory.isEntryWatched(x)) x] : e;
 
@@ -246,6 +247,7 @@ class HomeScreenState extends State<HomeScreen> {
             if (only) _traktHero() else HeroBanner(future: _hero),
             if (!only && AddonStore.urls.isEmpty) _discoverBanner(),
             const ContinueRow(),
+            if (Trakt.loggedIn && TraktStore.homeUpNext) const UpNextRow(),
             const WatchlistRow(),
             FutureBuilder<List<_RowData>>(
               future: _traktRows,

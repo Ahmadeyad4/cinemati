@@ -26,6 +26,7 @@ class _TraktScreenState extends State<TraktScreen> {
   List<int> _home = TraktStore.homeLists.toList(); // القوائم المعروضة بالرئيسية (بالترتيب)
   bool _recs = TraktStore.homeRecs;
   bool _cal = TraktStore.homeCalendar;
+  bool _upNext = TraktStore.homeUpNext;
   bool _hide = TraktStore.homeHideWatched;
   bool _only = TraktManage.traktOnly;
 
@@ -88,6 +89,7 @@ class _TraktScreenState extends State<TraktScreen> {
         _home = [];
         _recs = false;
         _cal = false;
+        _upNext = true; // الافتراضي بعد مسح الجلسة
         _hide = true;
         _only = false;
       });
@@ -98,7 +100,7 @@ class _TraktScreenState extends State<TraktScreen> {
     setState(() => _only = v);
     TraktManage.setTraktOnly(v);
     // إذا ما فعّلت أي صف للرئيسية، الشاشة راح تطلع فاضية: نفعّل الترشيحات تلقائياً
-    if (v && !_recs && _home.isEmpty && !_cal) {
+    if (v && !_recs && _home.isEmpty && !_cal && !_upNext) {
       setState(() => _recs = true);
       TraktStore.setHomeRecs(true);
       _snack('فعّلت ترشيحات Trakt حتى ما تكون الرئيسية فاضية');
@@ -364,6 +366,18 @@ class _TraktScreenState extends State<TraktScreen> {
       ),
       Card(
         child: SwitchListTile(
+          secondary: const Icon(Icons.skip_next),
+          title: const Text('الحلقة التالية بالرئيسية'),
+          subtitle: const Text('لكل مسلسل تتابعه: الحلقة اللي بعد آخر وحدة شفتها، اضغط وتشتغل'),
+          value: _upNext,
+          onChanged: (v) {
+            setState(() => _upNext = v);
+            TraktStore.setHomeUpNext(v);
+          },
+        ),
+      ),
+      Card(
+        child: SwitchListTile(
           secondary: const Icon(Icons.event),
           title: const Text('حلقات قادمة بالرئيسية'),
           subtitle: const Text('مسلسلاتك اللي تتابعها: أقرب حلقة خلال 7 أيام'),
@@ -377,8 +391,8 @@ class _TraktScreenState extends State<TraktScreen> {
       Card(
         child: SwitchListTile(
           secondary: const Icon(Icons.visibility_off_outlined),
-          title: const Text('إخفاء الأفلام اللي شفتها'),
-          subtitle: const Text('من ترشيحات Trakt وقوائمك وقائمتي (الأفلام فقط)'),
+          title: const Text('إخفاء اللي شفته'),
+          subtitle: const Text('الأفلام المشاهدة والمسلسلات اللي خلّصت كل حلقاتها، من ترشيحات Trakt وقوائمك وقائمتي'),
           value: _hide,
           onChanged: (v) {
             setState(() => _hide = v);
