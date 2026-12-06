@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/watchlist_store.dart';
+import 'poster_metrics.dart';
 import 'poster_row.dart';
 
 /// صف "قائمتي" (أريد مشاهدته) بالرئيسية. يتحدث لحاله، ويختفي إذا فارغ.
@@ -22,7 +23,7 @@ class WatchlistRow extends StatelessWidget {
               child: Text('قائمتي', style: Theme.of(context).textTheme.titleLarge),
             ),
             SizedBox(
-              height: 250,
+              height: posterRowHeight(context),
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

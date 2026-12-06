@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../core/progress_store.dart';
 import '../screens/player_screen.dart';
 import 'focus_card.dart';
+import 'poster_metrics.dart';
 import 'torrent_launch.dart';
 
 /// صف "متابعة المشاهدة" بأول الرئيسية. يتحدث لحاله لما يتغير الحفظ.
@@ -29,7 +30,7 @@ class ContinueRow extends StatelessWidget {
               child: Text('اضغط مطولاً للإزالة', style: TextStyle(fontSize: 12, color: Colors.white54)),
             ),
             SizedBox(
-              height: 250,
+              height: posterHeight(context) + 55,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -49,20 +50,22 @@ class _ContinueCard extends StatelessWidget {
   final WatchEntry entry;
   const _ContinueCard({required this.entry});
 
-  Widget _placeholder() => Container(
-        width: 130,
-        height: 195,
+  Widget _placeholder(double w, double h) => Container(
+        width: w,
+        height: h,
         color: Colors.grey.shade900,
         child: const Icon(Icons.movie, size: 40),
       );
 
   @override
   Widget build(BuildContext context) {
+    final w = posterWidth(context);
+    final h = w * 1.5;
     return FocusCard(
       onTap: () => openWatchEntry(context, entry),
       onLongPress: () => ProgressStore.removeWatching(entry.videoId),
       child: SizedBox(
-        width: 130,
+        width: w,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -73,12 +76,12 @@ class _ContinueCard extends StatelessWidget {
                   entry.poster != null
                       ? CachedNetworkImage(
                           imageUrl: entry.poster!,
-                          width: 130,
-                          height: 195,
+                          width: w,
+                          height: h,
                           fit: BoxFit.cover,
-                          errorWidget: (_, __, ___) => _placeholder(),
+                          errorWidget: (_, __, ___) => _placeholder(w, h),
                         )
-                      : _placeholder(),
+                      : _placeholder(w, h),
                   const Positioned.fill(
                     child: Center(child: Icon(Icons.play_circle_fill, size: 40, color: Colors.white70)),
                   ),

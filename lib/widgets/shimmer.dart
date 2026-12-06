@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'poster_metrics.dart';
 
 /// يعطي لوناً ينبض بين درجتين، لاستخدامه بهياكل التحميل (Skeleton)
 class Pulse extends StatefulWidget {
@@ -57,6 +58,7 @@ class PosterSkeletonRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final w = posterWidth(context);
     return Pulse(
       builder: (_, c) => ListView.separated(
         scrollDirection: Axis.horizontal,
@@ -65,18 +67,18 @@ class PosterSkeletonRow extends StatelessWidget {
         itemCount: 8,
         separatorBuilder: (_, __) => const SizedBox(width: 12),
         itemBuilder: (_, __) => SizedBox(
-          width: 130,
+          width: w,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Container(
-                width: 130,
-                height: 195,
+                width: w,
+                height: w * 1.5,
                 decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(8)),
               ),
               const SizedBox(height: 8),
               Container(
-                width: 90,
+                width: w * 0.7,
                 height: 12,
                 decoration: BoxDecoration(color: c, borderRadius: BorderRadius.circular(4)),
               ),
