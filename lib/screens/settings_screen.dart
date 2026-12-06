@@ -6,7 +6,9 @@ import '../core/addon_store.dart';
 import '../core/settings_store.dart';
 import '../core/updater.dart';
 import '../widgets/update_dialog.dart';
+import '../core/trakt.dart';
 import 'addons_screen.dart';
+import 'trakt_screen.dart';
 
 /// الإعدادات: الحساب (اسم وصورة محلية)، الإضافات، التحديثات
 class SettingsScreen extends StatefulWidget {
@@ -134,6 +136,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_left),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => const AddonsScreen()));
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.sync_alt),
+              title: const Text('Trakt'),
+              subtitle: Text(Trakt.loggedIn
+                  ? 'مربوط${TraktStore.username.isEmpty ? '' : ' • ${TraktStore.username}'}'
+                  : 'اربط حسابك لمزامنة قائمتي وقوائمك'),
+              trailing: const Icon(Icons.chevron_left),
+              onTap: () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
                 if (mounted) setState(() {});
               },
             ),

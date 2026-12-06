@@ -5,12 +5,14 @@ import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/season_download.dart';
 import '../core/tmdb.dart';
+import '../core/trakt.dart';
 import '../core/watchlist_store.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/shimmer.dart';
 import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
 import 'streams_screen.dart';
+import 'trakt_screen.dart';
 
 const _bg = Color(0xFF0B0B10);
 const _card = Color(0xFF14141B);
@@ -306,7 +308,19 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _watchBtn({required bool labeled}) => ValueListenableBuilder<Box>(
+  Widget _watchBtn({required bool labeled}) => Row(mainAxisSize: MainAxisSize.min, children: [
+        _watchBtnBase(labeled: labeled),
+        if (Trakt.loggedIn) ...[
+          const SizedBox(width: 8),
+          IconButton.filledTonal(
+            tooltip: 'أضف إلى قائمة Trakt',
+            icon: const Icon(Icons.playlist_add),
+            onPressed: () => showAddToTraktList(context, item),
+          ),
+        ],
+      ]);
+
+  Widget _watchBtnBase({required bool labeled}) => ValueListenableBuilder<Box>(
         valueListenable: WatchlistStore.box.listenable(),
         builder: (_, __, ___) {
           final saved = WatchlistStore.contains(item);
