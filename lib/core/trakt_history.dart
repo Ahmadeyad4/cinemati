@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'trakt.dart';
+import 'trakt_progress.dart';
 
 /// سجل المشاهدة مع Trakt:
 /// • كاش محلي لما شفته (أفلام + حلقات) حتى تطلع علامة ✓ فوراً وبدون إنترنت
@@ -60,6 +61,7 @@ class TraktHistory {
     _movies = null;
     _eps = null;
     _remote = null;
+    TraktProgress.reset();
     version.value++;
   }
 
@@ -76,9 +78,13 @@ class TraktHistory {
     return _movieKeys(m).any(_movies!.contains);
   }
 
-  /// نفس isMovieWatched بس لعنصر راجع من Trakt مباشرة (قبل جلب بياناته من TMDB)
+  /// فيلم شفته، أو مسلسل خلّصت كل حلقاته المعروضة
+  static bool isItemWatched(MetaItem m) => m.type == 'series' ? TraktProgress.isSeriesCompleted(m) : isMovieWatched(m);
+
+  /// نفس isItemWatched بس لعنصر راجع من Trakt مباشرة (قبل جلب بياناته من TMDB)
   static bool isEntryWatched(TraktEntry e) {
-    if (!Trakt.loggedIn || e.type != 'movie') return false;
+    if (!Trakt.loggedIn) return false;
+    if (e.type == 'series') return TraktProgress.isCompleted(imdb: e.imdb, tmdb: e.tmdb);
     _ensure();
     return (e.tmdb != null && _movies!.contains('tmdb:${e.tmdb}')) ||
         (e.imdb != null && _movies!.contains('imdb:${e.imdb}'));
@@ -131,7 +137,23 @@ class TraktHistory {
       }
     }
     _saveWatched();
+    if (type == 'series') {
+      // تقدّم المسلسل (الحلقة التالية) صار قديم. إذا مسلسل جديد عليك نسحب القائمة من Trakt بعد شوي.
+      final found = TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      if (!found) _scheduleWatchedRefresh();
+    }
     version.value++;
+  }
+
+  static bool _refreshQueued = false;
+
+  static void _scheduleWatchedRefresh() {
+    if (_refreshQueued || !Trakt.loggedIn) return;
+    _refreshQueued = true;
+    Future.delayed(const Duration(seconds: 4), () {
+      _refreshQueued = false;
+      refreshWatched().catchError((_) {});
+    });
   }
 
   // ───────────── الإرسال لـ Trakt ─────────────
@@ -198,6 +220,8 @@ class TraktHistory {
     if (body == null) return;
     try {
       await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      // Trakt استلم التغيير: نبطّل أي تقدّم انجلب قبل ما يوصل
+      if (type == 'series') TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
     } catch (_) {
       await _enqueue(watched, body);
     }
@@ -258,6 +282,7 @@ class TraktHistory {
       await flushPending();
       await refreshWatched();
       await refreshPlayback();
+      TraktProgress.refreshStale().catchError((_) {}); // الحلقة التالية: بالخلفية
     } finally {
       _syncing = false;
     }
@@ -278,6 +303,7 @@ class TraktHistory {
     }
 
     final es = <String, Set<String>>{};
+    final refs = <TraktShowRef>[];
     for (final x in shows) {
       final ids = ((x as Map)['show'] as Map?)?['ids'] as Map? ?? const {};
       final tags = <String>{};
@@ -292,12 +318,25 @@ class TraktHistory {
       if (tags.isEmpty) continue;
       if (ids['imdb'] is String) es['imdb:${ids['imdb']}'] = tags;
       if (_int(ids['tmdb']) != null) es['tmdb:${_int(ids['tmdb'])}'] = tags;
+      final traktId = _int(ids['trakt']);
+      if (traktId != null) {
+        final show = x['show'] as Map;
+        refs.add(TraktShowRef(
+          traktId,
+          (show['title'] ?? '').toString(),
+          _int(show['year']),
+          ids['imdb'] as String?,
+          _int(ids['tmdb']),
+          DateTime.tryParse('${x['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0,
+        ));
+      }
     }
 
     _ensure();
     _movies = ms;
     _eps = es;
     await _saveWatched();
+    await TraktProgress.setShows(refs);
     version.value++;
   }
 

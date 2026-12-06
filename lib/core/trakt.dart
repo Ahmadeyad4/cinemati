@@ -44,6 +44,8 @@ class TraktStore {
   static Future<void> setHomeRecs(bool v) => _box.put('homeRecs', v);
   static bool get homeCalendar => _box.get('homeCalendar', defaultValue: false) as bool;
   static Future<void> setHomeCalendar(bool v) => _box.put('homeCalendar', v);
+  static bool get homeUpNext => _box.get('homeUpNext', defaultValue: true) as bool;
+  static Future<void> setHomeUpNext(bool v) => _box.put('homeUpNext', v);
   static bool get homeHideWatched => _box.get('homeHide', defaultValue: true) as bool;
   static Future<void> setHomeHideWatched(bool v) => _box.put('homeHide', v);
 
