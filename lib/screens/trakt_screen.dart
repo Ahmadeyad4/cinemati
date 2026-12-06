@@ -378,11 +378,12 @@ class _TraktScreenState extends State<TraktScreen> {
         child: SwitchListTile(
           secondary: const Icon(Icons.visibility_off_outlined),
           title: const Text('إخفاء الأفلام اللي شفتها'),
-          subtitle: const Text('من ترشيحات Trakt وقوائمك (بالرئيسية وداخل القائمة)'),
+          subtitle: const Text('من ترشيحات Trakt وقوائمك وقائمتي (الأفلام فقط)'),
           value: _hide,
           onChanged: (v) {
             setState(() => _hide = v);
             TraktStore.setHomeHideWatched(v);
+            TraktHistory.version.value++; // يحدّث صف قائمتي بالرئيسية
           },
         ),
       ),
@@ -632,6 +633,7 @@ class _TraktListScreenState extends State<TraktListScreen> {
             onPressed: () {
               setState(() => _hide = !_hide);
               TraktStore.setHomeHideWatched(_hide);
+              TraktHistory.version.value++;
             },
           ),
           IconButton(
