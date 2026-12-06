@@ -21,6 +21,8 @@ class _TraktScreenState extends State<TraktScreen> {
   bool _cancel = false;
   bool _syncing = false;
   Future<List<TraktList>>? _lists;
+  Set<int> _home = TraktStore.homeLists.toSet(); // القوائم المعروضة بالرئيسية
+  bool _recs = TraktStore.homeRecs;
 
   @override
   void initState() {
@@ -73,7 +75,13 @@ class _TraktScreenState extends State<TraktScreen> {
   Future<void> _logout() async {
     await Trakt.logout();
     TraktHistory.reset(); // نمسح كاش المشاهدة الخاص بالحساب
-    if (mounted) setState(() => _lists = null);
+    if (mounted) {
+      setState(() {
+        _lists = null;
+        _home = {};
+        _recs = false;
+      });
+    }
   }
 
   @override
@@ -121,9 +129,26 @@ class _TraktScreenState extends State<TraktScreen> {
           onTap: _syncing ? null : _sync,
         ),
       ),
+      const SizedBox(height: 8),
+      Card(
+        child: SwitchListTile(
+          secondary: const Icon(Icons.auto_awesome),
+          title: const Text('ترشيحات Trakt بالرئيسية'),
+          subtitle: const Text('أفلام ومسلسلات مقترحة لك'),
+          value: _recs,
+          onChanged: (v) {
+            setState(() => _recs = v);
+            TraktStore.setHomeRecs(v);
+          },
+        ),
+      ),
       Padding(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+        padding: const EdgeInsets.fromLTRB(4, 20, 4, 4),
         child: Text('قوائمي', style: Theme.of(context).textTheme.titleLarge),
+      ),
+      const Padding(
+        padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
+        child: Text('فعّل المفتاح لعرض القائمة بالشاشة الرئيسية', style: TextStyle(fontSize: 12, color: Colors.white54)),
       ),
       FutureBuilder<List<TraktList>>(
         future: _lists,
@@ -141,7 +166,13 @@ class _TraktScreenState extends State<TraktScreen> {
                   leading: const Icon(Icons.list_alt),
                   title: Text(l.name),
                   subtitle: Text('${l.count} عنصر'),
-                  trailing: const Icon(Icons.chevron_left),
+                  trailing: Switch(
+                    value: _home.contains(l.id),
+                    onChanged: (v) {
+                      setState(() => v ? _home.add(l.id) : _home.remove(l.id));
+                      TraktStore.setHomeLists(_home.toList());
+                    },
+                  ),
                   onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => TraktListScreen(list: l))),
                 ),
               ),

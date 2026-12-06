@@ -5,6 +5,8 @@ import '../core/addon_search.dart';
 import '../core/addon_store.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
+import '../core/trakt.dart';
+import '../core/trakt_sync.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/hero_banner.dart';
 import '../widgets/poster_row.dart';
@@ -29,6 +31,7 @@ class HomeScreenState extends State<HomeScreen> {
   late Future<List<MetaItem>> _hero;
   late List<_RowData> _tmdbRows;
   late Future<List<_RowData>> _addonRows;
+  late Future<List<_RowData>> _traktRows;
   final _scroll = ScrollController();
   final _barOpacity = ValueNotifier<double>(0);
 
@@ -57,6 +60,38 @@ class HomeScreenState extends State<HomeScreen> {
       _RowData('مسلسلات رائجة', Tmdb.trending('tv')),
     ];
     _addonRows = _loadAddonRows();
+    _traktRows = _loadTraktRows();
+  }
+
+  /// ترشيحات Trakt + القوائم اللي فعّلتها من شاشة Trakt (أول 20 عنصر من كل قائمة)
+  Future<List<_RowData>> _loadTraktRows() async {
+    final rows = <_RowData>[];
+    if (!Trakt.loggedIn) return rows;
+    try {
+      if (TraktStore.homeRecs) {
+        rows.add(_RowData('ترشيحات Trakt • أفلام', _traktRecs('movie')));
+        rows.add(_RowData('ترشيحات Trakt • مسلسلات', _traktRecs('series')));
+      }
+      final ids = TraktStore.homeLists;
+      if (ids.isNotEmpty) {
+        for (final l in await Trakt.lists()) {
+          if (ids.contains(l.id)) rows.add(_RowData(l.name, _traktList(l.id)));
+        }
+      }
+    } catch (_) {
+      // فشل Trakt (أوفلاين أو انتهت الجلسة): نعرض اللي جهزناه ونكمل
+    }
+    return rows;
+  }
+
+  Future<List<MetaItem>> _traktRecs(String type) async {
+    final e = await Trakt.recommendations(type);
+    return [for (final r in await TraktSync.resolve(e)) r.value];
+  }
+
+  Future<List<MetaItem>> _traktList(int id) async {
+    final e = await Trakt.listItems(id);
+    return [for (final r in await TraktSync.resolve(e.take(20).toList())) r.value];
   }
 
   /// كل كتالوج من كل إضافة مثبّتة يصير صف
@@ -133,6 +168,15 @@ class HomeScreenState extends State<HomeScreen> {
             if (AddonStore.urls.isEmpty) _discoverBanner(),
             const ContinueRow(),
             const WatchlistRow(),
+            FutureBuilder<List<_RowData>>(
+              future: _traktRows,
+              builder: (context, s) {
+                if (!s.hasData) return const SizedBox.shrink();
+                return Column(children: [
+                  for (final r in s.data!) PosterRow(title: r.title, future: r.future),
+                ]);
+              },
+            ),
             for (final r in _tmdbRows) PosterRow(title: r.title, future: r.future),
             FutureBuilder<List<_RowData>>(
               future: _addonRows,
