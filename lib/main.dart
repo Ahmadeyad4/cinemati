@@ -11,6 +11,7 @@ import 'core/trakt.dart';
 import 'core/trakt_sync.dart';
 import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
+import 'core/update_notifier.dart';
 import 'core/updater.dart';
 import 'widgets/update_dialog.dart';
 import 'screens/shell.dart';
@@ -43,6 +44,7 @@ Future<void> main() async {
     return;
   }
   runApp(const CinematiApp());
+  UpdateNotifier.setup(); // إشعار "اكو تحديث" حتى والتطبيق مسكّر
   // مزامنة هادئة بالخلفية إذا مسجّل دخول Trakt
   if (Trakt.loggedIn) {
     Future.delayed(const Duration(seconds: 3), () => TraktSync.syncWatchlist().catchError((_) => ''));
@@ -75,7 +77,9 @@ class _CinematiAppState extends State<CinematiApp> {
   Future<void> _autoUpdate() async {
     if (Updater.isDevBuild || !Updater.configured) return;
     final now = DateTime.now().millisecondsSinceEpoch;
-    if (now - SettingsStore.lastUpdateCheck < 3 * 3600 * 1000) return;
+    // لو فتح التطبيق من إشعار التحديث نتجاوز مهلة الـ 3 ساعات ونعرض النافذة
+    final fromNotification = await UpdateNotifier.takePending();
+    if (!fromNotification && now - SettingsStore.lastUpdateCheck < 3 * 3600 * 1000) return;
     await SettingsStore.setLastUpdateCheck(now);
     final ctx = _navKey.currentContext;
     if (ctx == null) return;
