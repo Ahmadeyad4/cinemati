@@ -7,6 +7,8 @@ import 'core/addon_store.dart';
 import 'core/download_manager.dart';
 import 'core/progress_store.dart';
 import 'core/skip_store.dart';
+import 'core/trakt.dart';
+import 'core/trakt_sync.dart';
 import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
 import 'core/updater.dart';
@@ -22,6 +24,7 @@ Future<void> main() async {
     await SkipStore.init();
     await WatchlistStore.init();
     await SettingsStore.init();
+    await TraktStore.init();
     await DownloadManager.instance.init();
   } catch (e, st) {
     // بدل ما يسكّر التطبيق، نعرض سبب الخطأ على الشاشة
@@ -40,6 +43,10 @@ Future<void> main() async {
     return;
   }
   runApp(const CinematiApp());
+  // مزامنة هادئة بالخلفية إذا مسجّل دخول Trakt
+  if (Trakt.loggedIn) {
+    Future.delayed(const Duration(seconds: 3), () => TraktSync.syncWatchlist().catchError((_) => ''));
+  }
 }
 
 class CinematiApp extends StatefulWidget {
