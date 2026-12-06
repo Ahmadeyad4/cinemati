@@ -87,7 +87,7 @@ class _TraktScreenState extends State<TraktScreen> {
         Card(
           child: Padding(
             padding: EdgeInsets.all(16),
-            child: Text('مفاتيح Trakt (TRAKT_CLIENT_ID و TRAKT_CLIENT_SECRET) غير مضافة بالبناء.'),
+            child: Text('مفتاح Trakt (TRAKT_CLIENT_ID) غير مضاف بالبناء.'),
           ),
         ),
       ];
@@ -180,7 +180,7 @@ class _TraktScreenState extends State<TraktScreen> {
             ),
             OutlinedButton.icon(
               icon: const Icon(Icons.open_in_new),
-              label: const Text('فتح trakt.tv/activate'),
+              label: const Text('فتح صفحة التفعيل'),
               onPressed: () => launchUrl(Uri.parse(c.url), mode: LaunchMode.externalApplication),
             ),
           ]),
