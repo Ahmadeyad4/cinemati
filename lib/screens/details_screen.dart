@@ -6,6 +6,7 @@ import '../core/progress_store.dart';
 import '../core/season_download.dart';
 import '../core/tmdb.dart';
 import '../core/trakt.dart';
+import '../core/trakt_history.dart';
 import '../core/watchlist_store.dart';
 import '../widgets/continue_row.dart';
 import '../widgets/shimmer.dart';
@@ -114,6 +115,25 @@ class _DetailsScreenState extends State<DetailsScreen> {
     }
     _openStreams('series', '$imdb:${ep.season}:${ep.number}', '${item.name} S${ep.season}E${ep.number}',
         download: download);
+  }
+
+  /// علامة "شفته" للفيلم (تنرسل لـ Trakt)
+  Future<void> _toggleMovieWatched(_Ids ids) async {
+    final now = TraktHistory.isMovieWatched(item);
+    await TraktHistory.setWatched(type: 'movie', imdb: ids.imdb, tmdb: ids.tmdb ?? (item.isTmdb ? item.id : null), watched: !now);
+  }
+
+  /// علامة "شفتها" للحلقة (تنرسل لـ Trakt)
+  Future<void> _toggleEpWatched(_Ids ids, Episode ep) async {
+    final now = TraktHistory.isEpisodeWatched(imdb: ids.imdb, tmdb: ids.tmdb, season: ep.season, episode: ep.number);
+    await TraktHistory.setWatched(
+      type: 'series',
+      imdb: ids.imdb,
+      tmdb: ids.tmdb,
+      season: ep.season,
+      episode: ep.number,
+      watched: !now,
+    );
   }
 
   Future<void> _toggleList() async {
@@ -308,8 +328,23 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
-  Widget _watchBtn({required bool labeled}) => Row(mainAxisSize: MainAxisSize.min, children: [
+  Widget _watchBtn({required bool labeled, _Ids? ids}) => Row(mainAxisSize: MainAxisSize.min, children: [
         _watchBtnBase(labeled: labeled),
+        if (Trakt.loggedIn && ids != null && !isSeries) ...[
+          const SizedBox(width: 8),
+          ValueListenableBuilder<int>(
+            valueListenable: TraktHistory.version,
+            builder: (_, __, ___) {
+              final w = TraktHistory.isMovieWatched(item);
+              return IconButton.filledTonal(
+                tooltip: w ? 'شفته (اضغط لإلغاء العلامة)' : 'علّم كمشاهَد',
+                icon: Icon(w ? Icons.check_circle : Icons.check_circle_outline,
+                    color: w ? const Color(0xFF66BB6A) : null),
+                onPressed: () => _toggleMovieWatched(ids),
+              );
+            },
+          ),
+        ],
         if (Trakt.loggedIn) ...[
           const SizedBox(width: 8),
           IconButton.filledTonal(
@@ -361,7 +396,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             ),
           ),
           const SizedBox(width: 8),
-          _watchBtn(labeled: false),
+          _watchBtn(labeled: false, ids: ids),
           const SizedBox(width: 8),
           IconButton.filledTonal(
             tooltip: 'تنزيل',
@@ -377,6 +412,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
     final scheme = Theme.of(context).colorScheme;
     final vid = ids.imdb == null ? null : '${ids.imdb}:${ep.season}:${ep.number}';
     final isCur = resume != null && vid != null && resume.videoId == vid;
+    return ValueListenableBuilder<int>(
+      valueListenable: TraktHistory.version,
+      builder: (_, __, ___) => _episodeTileBody(ids, ep, resume, scheme, isCur),
+    );
+  }
+
+  Widget _episodeTileBody(_Ids ids, Episode ep, WatchEntry? resume, ColorScheme scheme, bool isCur) {
+    final watched = TraktHistory.isEpisodeWatched(imdb: ids.imdb, tmdb: ids.tmdb, season: ep.season, episode: ep.number);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Material(
@@ -404,6 +447,16 @@ class _DetailsScreenState extends State<DetailsScreen> {
                             ? CachedNetworkImage(imageUrl: ep.still!, fit: BoxFit.cover)
                             : Container(color: Colors.grey.shade900, child: const Icon(Icons.tv)),
                         const Center(child: Icon(Icons.play_circle_outline, color: Colors.white70, size: 30)),
+                        if (watched)
+                          PositionedDirectional(
+                            top: 4,
+                            end: 4,
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: const BoxDecoration(color: Color(0xFF2E7D32), shape: BoxShape.circle),
+                              child: const Icon(Icons.check, size: 12, color: Colors.white),
+                            ),
+                          ),
                         if (isCur)
                           Positioned(
                             left: 0,
@@ -447,10 +500,24 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     ],
                   ),
                 ),
-                IconButton(
-                  tooltip: 'تنزيل الحلقة',
-                  icon: const Icon(Icons.download_outlined),
-                  onPressed: () => _openEpisode(ids, ep, download: true),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'تنزيل الحلقة',
+                      icon: const Icon(Icons.download_outlined),
+                      onPressed: () => _openEpisode(ids, ep, download: true),
+                    ),
+                    if (Trakt.loggedIn)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: watched ? 'شفتها (اضغط لإلغاء العلامة)' : 'علّم كمشاهَدة',
+                        icon: Icon(watched ? Icons.check_circle : Icons.check_circle_outline,
+                            color: watched ? const Color(0xFF66BB6A) : null),
+                        onPressed: () => _toggleEpWatched(ids, ep),
+                      ),
+                  ],
                 ),
               ],
             ),

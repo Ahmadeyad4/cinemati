@@ -2,11 +2,13 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
+import '../core/account.dart';
 import '../core/addon_store.dart';
 import '../core/settings_store.dart';
 import '../core/updater.dart';
 import '../widgets/update_dialog.dart';
 import '../core/trakt.dart';
+import '../core/trakt_sync.dart';
 import 'addons_screen.dart';
 import 'trakt_screen.dart';
 
@@ -19,12 +21,18 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  ImageProvider? _avatar() {
-    final p = SettingsStore.profilePhoto;
-    if (p.isEmpty) return null;
-    final f = File(p);
-    return f.existsSync() ? FileImage(f) : null;
+  @override
+  void initState() {
+    super.initState();
+    // إذا مربوط مع Trakt: نحدّث الاسم والصورة بهدوء
+    if (Trakt.loggedIn) {
+      TraktSync.syncProfile().then((_) {
+        if (mounted) setState(() {});
+      }).catchError((_) {});
+    }
   }
+
+  ImageProvider? _avatar() => Account.avatar;
 
   Future<String?> _pickPhoto() async {
     final res = await FilePicker.platform.pickFiles(type: FileType.image);
@@ -105,8 +113,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final name = SettingsStore.profileName;
+    final name = Account.name;
     final avatar = _avatar();
+    final fromTrakt = Account.fromTrakt;
     return Scaffold(
       appBar: AppBar(title: const Text('الإعدادات')),
       body: ListView(
@@ -122,9 +131,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: avatar == null ? const Icon(Icons.person, size: 30) : null,
               ),
               title: Text(name.isEmpty ? 'إنشاء حساب' : name, style: const TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text(name.isEmpty ? 'أضف اسمك وصورتك' : 'اضغط للتعديل'),
-              trailing: Icon(name.isEmpty ? Icons.add_circle_outline : Icons.edit_outlined),
-              onTap: _editProfile,
+              subtitle: Text(fromTrakt
+                  ? 'من حساب Trakt${TraktStore.username.isEmpty ? '' : ' • @${TraktStore.username}'}'
+                  : (name.isEmpty ? 'أضف اسمك وصورتك' : 'اضغط للتعديل')),
+              trailing: Icon(fromTrakt
+                  ? Icons.link
+                  : (name.isEmpty ? Icons.add_circle_outline : Icons.edit_outlined)),
+              onTap: fromTrakt
+                  ? () async {
+                      await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
+                      if (mounted) setState(() {});
+                    }
+                  : _editProfile,
             ),
           ),
           const SizedBox(height: 8),
@@ -147,7 +165,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('Trakt'),
               subtitle: Text(Trakt.loggedIn
                   ? 'مربوط${TraktStore.username.isEmpty ? '' : ' • ${TraktStore.username}'}'
-                  : 'اربط حسابك لمزامنة قائمتي وقوائمك'),
+                  : 'اربط حسابك لمزامنة قائمتي وقوائمك وما شاهدته'),
               trailing: const Icon(Icons.chevron_left),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));

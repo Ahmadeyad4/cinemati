@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/account.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
+import '../core/trakt_history.dart';
 import '../core/trakt_sync.dart';
 import '../widgets/poster_row.dart';
 
@@ -70,6 +72,7 @@ class _TraktScreenState extends State<TraktScreen> {
 
   Future<void> _logout() async {
     await Trakt.logout();
+    TraktHistory.reset(); // نمسح كاش المشاهدة الخاص بالحساب
     if (mounted) setState(() => _lists = null);
   }
 
@@ -96,9 +99,15 @@ class _TraktScreenState extends State<TraktScreen> {
     return [
       Card(
         child: ListTile(
-          leading: const Icon(Icons.account_circle),
-          title: Text(TraktStore.username.isEmpty ? 'مربوط مع Trakt' : TraktStore.username),
-          subtitle: const Text('قائمتي تتزامن مع المفضلة بـ Trakt'),
+          leading: CircleAvatar(
+            backgroundColor: Colors.grey.shade800,
+            backgroundImage: Account.avatar,
+            child: Account.avatar == null ? const Icon(Icons.person) : null,
+          ),
+          title: Text(Account.fromTrakt
+              ? Account.name
+              : (TraktStore.username.isEmpty ? 'مربوط مع Trakt' : TraktStore.username)),
+          subtitle: const Text('قائمتي وما شاهدته يتزامنون مع Trakt'),
           trailing: TextButton(onPressed: _logout, child: const Text('خروج')),
         ),
       ),
@@ -108,7 +117,7 @@ class _TraktScreenState extends State<TraktScreen> {
           leading: _syncing
               ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.sync),
-          title: const Text('مزامنة قائمتي الآن'),
+          title: const Text('مزامنة الآن (القائمة + المشاهدة)'),
           onTap: _syncing ? null : _sync,
         ),
       ),

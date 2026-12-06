@@ -12,6 +12,8 @@ import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
+import '../core/trakt.dart';
+import '../core/trakt_history.dart';
 import '../core/updater.dart';
 import '../core/auto_scan.dart';
 import '../core/scan_queue.dart';
@@ -57,6 +59,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _hideTimer;
   Timer? _saveTimer;
   Timer? _resumeTimer;
+  // يرسل حالة التشغيل لـ Trakt (إذا مسجّل دخول)
+  late final TraktScrobble? _scrobble = Trakt.loggedIn ? TraktScrobble(widget.videoId, widget.type) : null;
 
   bool _controls = true;
   bool _playing = true;
@@ -493,6 +497,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       // الاحتياط: لو start ما اشتغل، _checkResume يعيد القفز لين يوصل
       _lastResumeTry = DateTime.now();
+
+      // ما كو تقدّم محلي: نشوف إذا وقّفت هذا الفيلم/الحلقة على جهاز ثاني (Trakt)
+      if (_resumeTarget == null && d.inSeconds >= 60) {
+        final f = TraktHistory.remoteFraction(widget.videoId);
+        if (f != null) {
+          TraktHistory.dropRemote(widget.videoId);
+          final target = Duration(milliseconds: (d.inMilliseconds * f).round());
+          if (target.inSeconds > 10 && f < 0.95) {
+            _resumeTarget = target;
+            _startResumeLoop(target);
+            _toast('المتابعة من ${_fmt(target)} (من Trakt)');
+          }
+        }
+      }
     }
   }
 
@@ -529,6 +547,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  /// يخبر Trakt بالتشغيل/الإيقاف المؤقت (يرسل بس عند تغيّر الحالة)
+  void _scrobbleTick(Duration p) {
+    final s = _scrobble;
+    if (s == null || _dur.inMilliseconds <= 0) return;
+    s.update(playing: _playing, pct: p.inMilliseconds * 100 / _dur.inMilliseconds);
+  }
+
   void _save() {
     if (_dur.inSeconds < 60) return;
     if (_resumeTarget != null) return; // لا نكتب فوق الموضع القديم قبل ما نكمل منه
@@ -538,6 +563,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _protectMs = null;
     }
     final p = _player.state.position;
+    _scrobbleTick(p);
     if (p.inMilliseconds > _dur.inMilliseconds * 0.95) {
       ProgressStore.clear(widget.videoId); // خلّص المشاهدة
     } else {
@@ -1125,6 +1151,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
       s.cancel();
     }
     _save();
+    if (_dur.inSeconds >= 60) {
+      // Trakt: 80%+ تُسجّل مشاهَدة، وأقل تنحفظ كتقدّم موقوف
+      _scrobble?.stop(_player.state.position.inMilliseconds * 100 / _dur.inMilliseconds);
+    }
     _player.dispose();
     _focus.dispose();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
