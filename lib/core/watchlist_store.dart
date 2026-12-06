@@ -29,6 +29,7 @@ class WatchlistStore {
       'background': i.background,
       'description': i.description,
       'year': i.year,
+      'rating': i.rating,
       'isTmdb': i.isTmdb,
       'added': DateTime.now().millisecondsSinceEpoch,
     });
@@ -52,6 +53,7 @@ class WatchlistStore {
           background: m['background'] as String?,
           description: m['description'] as String?,
           year: m['year'] as String?,
+          rating: (m['rating'] as num?)?.toDouble(),
           isTmdb: m['isTmdb'] as bool? ?? false,
         ),
     ];

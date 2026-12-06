@@ -7,6 +7,7 @@ class MetaItem {
   final String? background;
   final String? description;
   final String? year;
+  final double? rating; // تقييم 0..10 (TMDB أو IMDb من الإضافة)
   final bool isTmdb; // true = الـ id هو معرّف TMDB
 
   const MetaItem({
@@ -17,6 +18,7 @@ class MetaItem {
     this.background,
     this.description,
     this.year,
+    this.rating,
     this.isTmdb = false,
   });
 
@@ -28,6 +30,7 @@ class MetaItem {
         background: j['background']?.toString(),
         description: j['description']?.toString(),
         year: (j['releaseInfo'] ?? j['year'])?.toString(),
+        rating: double.tryParse(j['imdbRating']?.toString() ?? ''),
       );
 }
 

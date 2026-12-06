@@ -29,6 +29,13 @@ class Tmdb {
     return jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
   }
 
+  /// نتجاهل التقييم لو أصوات قليلة (يطلع 10.0 وهمي لأفلام جديدة)
+  static double? _rating(Map<String, dynamic> j) {
+    final avg = (j['vote_average'] as num?)?.toDouble();
+    final votes = (j['vote_count'] as num?)?.toInt() ?? 0;
+    return (avg != null && avg > 0 && votes >= 5) ? avg : null;
+  }
+
   static MetaItem _fromJson(Map<String, dynamic> j, String tmdbType) {
     final date = (j['release_date'] ?? j['first_air_date'] ?? '').toString();
     return MetaItem(
@@ -40,6 +47,7 @@ class Tmdb {
       background: j['backdrop_path'] != null ? '$_imgBig${j['backdrop_path']}' : null,
       description: j['overview']?.toString(),
       year: date.length >= 4 ? date.substring(0, 4) : null,
+      rating: _rating(j),
     );
   }
 

@@ -75,6 +75,7 @@ class SeasonDownloader {
     required String title,
     required List<Episode> episodes,
     required int quality,
+    String? poster,
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -118,7 +119,7 @@ class SeasonDownloader {
         } else if (st == null) {
           missing.add(ep.number);
         } else if (st.isDirect) {
-          await dm.start(url: st.url!, title: name, videoId: vid, type: 'series');
+          await dm.start(url: st.url!, title: name, videoId: vid, type: 'series', poster: poster);
           started++;
         } else {
           await dm.startTorrent(
@@ -127,6 +128,7 @@ class SeasonDownloader {
             title: name,
             videoId: vid,
             type: 'series',
+            poster: poster,
           );
           started++;
         }

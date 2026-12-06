@@ -21,6 +21,7 @@ class DownloadRecord {
   final String url;
   final String filename;
   final int createdAt;
+  final String? poster; // بوستر العنوان (للعرض بشاشة التنزيلات)
   String? subFilename; // الترجمة المحفوظة مع الفيديو (إن لقينا عربي)
   String? subFilename2; // الترجمة الثانية المحفوظة (حسب لغتها المفضلة)
   int status; // TaskStatus.index
@@ -47,6 +48,7 @@ class DownloadRecord {
     required this.url,
     required this.filename,
     required this.createdAt,
+    this.poster,
     this.subFilename,
     this.subFilename2,
     this.status = 0,
@@ -70,6 +72,7 @@ class DownloadRecord {
         'url': url,
         'filename': filename,
         'createdAt': createdAt,
+        'poster': poster,
         'subFilename': subFilename,
         'subFilename2': subFilename2,
         'status': status,
@@ -88,6 +91,7 @@ class DownloadRecord {
         url: j['url'] as String,
         filename: j['filename'] as String,
         createdAt: j['createdAt'] as int,
+        poster: j['poster'] as String?,
         subFilename: j['subFilename'] as String?,
         subFilename2: j['subFilename2'] as String?,
         status: j['status'] as int,
@@ -389,6 +393,7 @@ class DownloadManager extends ChangeNotifier {
     required String title,
     required String videoId,
     required String type,
+    String? poster,
   }) async {
     await _askNotificationPermission();
     final stamp = _stamp();
@@ -402,6 +407,7 @@ class DownloadManager extends ChangeNotifier {
       url: url,
       filename: filename,
       createdAt: stamp,
+      poster: poster,
     );
     _records[id] = r;
     _persist(r);
@@ -438,6 +444,7 @@ class DownloadManager extends ChangeNotifier {
     required String title,
     required String videoId,
     required String type,
+    String? poster,
   }) async {
     final stamp = _stamp();
     final id = stamp.toString();
@@ -450,6 +457,7 @@ class DownloadManager extends ChangeNotifier {
       url: magnet,
       filename: '',
       createdAt: stamp,
+      poster: poster,
       fileIdx: fileIdx,
       saveDir: '$base/t_$id',
       status: TaskStatus.enqueued.index,
