@@ -2,6 +2,7 @@ import 'package:background_downloader/background_downloader.dart' show TaskStatu
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
+import '../core/export_service.dart';
 import '../core/scan_queue.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
@@ -152,6 +153,24 @@ class DownloadsScreen extends StatelessWidget {
     dm.endWatch(r, sess.streamId);
   }
 
+  /// نسخ الفيلم والترجمة لمجلد عام بالهاتف (Download/Cinemati) بنفس الاسم
+  Future<void> _export(BuildContext context, DownloadRecord r) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(
+      content: Text('جاري الحفظ في الهاتف... قد ياخذ وقت للأفلام الكبيرة'),
+      duration: Duration(minutes: 10),
+    ));
+    String msg;
+    try {
+      final where = await ExportService.export(r);
+      msg = 'انحفظ بمجلد $where مع الترجمة';
+    } catch (e) {
+      msg = 'تعذّر الحفظ: $e';
+    }
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   // ---------- التجميع والعرض ----------
 
   static String _seriesTitle(DownloadRecord r) => r.title.replaceFirst(RegExp(r'\s+S\d+E\d+$'), '');
@@ -268,12 +287,15 @@ class DownloadsScreen extends StatelessWidget {
           final p = await dm.videoPath(r);
           SkipStore.clearScanned(r.videoId);
           ScanQueue.enqueue(r.videoId, p, force: true);
+        } else if (v == 'export') {
+          _export(context, r);
         } else if (v == 'delete') {
           _confirmDelete(context, r);
         }
       },
       itemBuilder: (_) => [
         if (dm.canWatchNow(r)) const PopupMenuItem(value: 'watch', child: Text('شاهد أثناء التنزيل')),
+        if (r.isComplete) const PopupMenuItem(value: 'export', child: Text('حفظ في الهاتف (مع الترجمة)')),
         if (r.isComplete)
           PopupMenuItem(
             value: 'scan',
