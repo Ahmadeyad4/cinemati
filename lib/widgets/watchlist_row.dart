@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_progress.dart';
 import '../core/watchlist_store.dart';
 import 'poster_metrics.dart';
 import 'poster_row.dart';
 
 /// صف "قائمتي" (أريد مشاهدته) بالرئيسية. يتحدث لحاله، ويختفي إذا فارغ.
-/// إذا مربوط مع Trakt وخيار "إخفاء اللي شفته" شغّال، الأفلام المشاهدة ما تظهر هنا
-/// (تبقى بالقائمة نفسها، بس مخفية من الرئيسية).
+/// إذا مربوط مع Trakt وخيار "إخفاء اللي شفته" شغّال، الأفلام المشاهدة والمسلسلات المكتملة
+/// ما تظهر هنا (تبقى بالقائمة نفسها، بس مخفية من الرئيسية).
 class WatchlistRow extends StatelessWidget {
   const WatchlistRow({super.key});
 
@@ -16,13 +17,14 @@ class WatchlistRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ValueListenableBuilder<Box>(
       valueListenable: WatchlistStore.box.listenable(),
-      builder: (context, _, __) => ValueListenableBuilder<int>(
-        valueListenable: TraktHistory.version, // يتحدّث لما تتغيّر المشاهدة
-        builder: (context, _, __) {
+      builder: (context, _, __) => AnimatedBuilder(
+        // يتحدّث لما تتغيّر المشاهدة أو يوصل تقدّم المسلسلات من Trakt
+        animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+        builder: (context, _) {
           final hide = Trakt.loggedIn && TraktStore.homeHideWatched;
           final items = [
             for (final m in WatchlistStore.items())
-              if (!(hide && TraktHistory.isMovieWatched(m))) m
+              if (!(hide && TraktHistory.isItemWatched(m))) m
           ];
           if (items.isEmpty) return const SizedBox.shrink();
           return Column(
