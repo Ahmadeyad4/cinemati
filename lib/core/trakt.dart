@@ -434,7 +434,8 @@ class Trakt {
       _entries(await _api('GET', '/users/me/lists/$listId/items?extended=min'));
 
   /// حلقات مسلسلاتك (اللي تتابعها) خلال الأيام الجاية، كل مسلسل مرة وحدة (أقرب حلقة)
-  static Future<List<TraktCalendarItem>> calendar({int days = 7}) async {
+  /// onePerShow=false: كل الحلقات القادمة بالمدة (للتنبيهات)، مو بس أقرب حلقة لكل مسلسل
+  static Future<List<TraktCalendarItem>> calendar({int days = 7, bool onePerShow = true}) async {
     final n = DateTime.now().toUtc();
     final d = '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
     final data = await _api('GET', '/calendars/my/shows/$d/$days') as List? ?? const [];
@@ -450,7 +451,7 @@ class Trakt {
       if (show == null || airs == null || s == null || e == null) continue;
       final ids = (show['ids'] as Map?) ?? const {};
       final key = '${ids['trakt'] ?? show['title']}';
-      if (!seen.add(key)) continue;
+      if (onePerShow && !seen.add(key)) continue;
       out.add(TraktCalendarItem(
         TraktEntry('series', (show['title'] ?? '').toString(), (show['year'] as num?)?.toInt(),
             (ids['tmdb'] as num?)?.toInt(), ids['imdb'] as String?, 0),

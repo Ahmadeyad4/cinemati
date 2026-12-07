@@ -59,6 +59,10 @@ class SettingsStore {
   /// تحديث التطبيق
   static String get skippedVersion => _box.get('skipVersion', defaultValue: '') as String;
   static Future<void> setSkippedVersion(String v) => _box.put('skipVersion', v);
+  /// تنبيه الحلقات الجديدة (مغلق افتراضياً، المستخدم يفعّله من "حسابي")
+  static bool get episodeAlerts => _box.get('episodeAlerts', defaultValue: false) as bool;
+  static Future<void> setEpisodeAlerts(bool v) => _box.put('episodeAlerts', v);
+
   static int get lastUpdateCheck => (_box.get('lastUpdateCheck', defaultValue: 0) as num).toInt();
   static Future<void> setLastUpdateCheck(int v) => _box.put('lastUpdateCheck', v);
 
