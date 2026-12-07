@@ -136,8 +136,8 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   Future<void> _install(DirectoryEntry e) async {
     setState(() => _busy.add(e.url));
     try {
-      await AddonClient.fetchManifest(e.url); // نتأكد إنها تشتغل قبل الحفظ
-      await AddonStore.add(AddonClient.normalize(e.url));
+      final m = await AddonClient.fetchManifest(e.url); // نتأكد إنها تشتغل قبل الحفظ
+      await AddonStore.add(AddonClient.normalize(e.url), name: m.name);
       _snack('تم تثبيت ${e.name}');
     } catch (err) {
       _snack('تعذر التثبيت: $err');
