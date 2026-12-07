@@ -37,6 +37,7 @@ class DownloadRecord {
   int? etaSec;
   bool waitingWifi = false;
   bool queued = false; // تورنت بانتظار دوره
+  String debug = ''; // قيم المحرك الخام (للتشخيص بشاشة التنزيلات)
   String? selPath; // مسار الملف المختار داخل التورنت
   int? selIdx; // رقم الملف المختار داخل التورنت
 
@@ -287,6 +288,29 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// نسبة التنزيل للعرض: ما نطلّع 100% إلا لو التنزيل اكتمل فعلاً.
+  /// الـ round() القديم كان يطلّع 100% لما يكون التقدم 99.5%..99.9% والتنزيل لسه شغّال.
+  /// فوق 99% نعرض خانة عشرية (99.8%) حتى يبين إنه لسه يتحرك.
+  static String fmtPct(double p, {bool complete = false}) {
+    if (complete) return '100%';
+    final v = (p.isNaN ? 0.0 : p).clamp(0.0, 1.0) * 100;
+    if (v >= 99) {
+      final capped = v > 99.9 ? 99.9 : v;
+      return '${((capped * 10).floor() / 10).toStringAsFixed(1)}%';
+    }
+    return '${v.floor()}%';
+  }
+
+  /// المحمّل من الحجم الكلي بالميغابايت (floor، وما يساوي الكلي إلا عند الاكتمال)
+  static String fmtDoneOfTotal(int size, double p, {bool complete = false}) {
+    final total = (size / 1048576).round();
+    if (complete) return '$total / $total MB';
+    var done = (size * p.clamp(0.0, 1.0) / 1048576).floor();
+    if (total > 0 && done >= total) done = total - 1;
+    if (done < 0) done = 0;
+    return '$done / $total MB';
+  }
+
   static String fmtSpeed(double bps) {
     if (bps >= 1048576) return '${(bps / 1048576).toStringAsFixed(1)} MB/s';
     return '${(bps / 1024).round()} KB/s';
@@ -315,6 +339,12 @@ class DownloadManager extends ChangeNotifier {
     for (final k in _box.keys) {
       final j = Map<String, dynamic>.from(_box.get(k) as Map);
       _records[k as String] = DownloadRecord.fromJson(j);
+    }
+
+    // تقدم 100% محفوظ لتورنت ما اكتمل = قراءة غلط من النسخة القديمة (كانت تثبت الرقم على 100%)؛ المحرك يعيد حسابه بعد فحص الملفات
+    for (final r in _records.values.where((r) => r.isTorrent && !r.isComplete && r.progress >= 0.999)) {
+      r.progress = 0;
+      _persist(r);
     }
 
     final d = FileDownloader();
@@ -497,6 +527,7 @@ class DownloadManager extends ChangeNotifier {
         _dirByHash[h] = dir;
       }
       _tids[r.id] = tid;
+      if (r.progress >= 0.999) r.progress = 0; // لا نبدأ من 100% وهمي
       _selected.remove(r.id);
       _selectedAt.remove(r.id);
       _launchedAt[r.id] = DateTime.now();
@@ -540,6 +571,7 @@ class DownloadManager extends ChangeNotifier {
       n++;
       final s = TorrentDownloader.snap(tid);
       if (s == null) continue;
+      r.debug = '${s.debug} sel=${_selected.contains(r.id)}';
       if (r.peers != s.peers) {
         r.peers = s.peers;
         changed = true;
@@ -591,6 +623,7 @@ class DownloadManager extends ChangeNotifier {
       final stale = !settled && s.progress >= 0.999;
       // بعد إعادة التشغيل المحرك يفحص الملفات الموجودة أولاً ويعطي 0% مؤقتاً: نبقي التقدم المحفوظ ولا ننزل عنه
       final restoring = now.difference(_launchedAt[r.id] ?? now) < const Duration(minutes: 3) &&
+          r.progress < 0.99 &&
           s.progress + 0.02 < r.progress;
       if (!stale && !restoring) r.progress = s.progress;
       changed = true;
@@ -614,7 +647,7 @@ class DownloadManager extends ChangeNotifier {
     if (n > 0) {
       final text = measured == 0
           ? 'جاري جلب معلومات التورنت...'
-          : 'تنزيل ${n > 1 ? '$n ملفات • ' : ''}${(sumP / measured * 100).round()}%'
+          : 'تنزيل ${n > 1 ? '$n ملفات • ' : ''}${fmtPct(sumP / measured)}'
               '${sumSpeed > 0 ? ' • ${fmtSpeed(sumSpeed)}' : ''}';
       DownloadForeground.update(text);
     } else {
@@ -633,6 +666,7 @@ class DownloadManager extends ChangeNotifier {
     final f = await _findVideo(r);
     if (f == null) {
       r.status = TaskStatus.failed.index;
+      r.progress = 0; // ما لكينا الملف: ما نخلي 100% يبقى محفوظ
     } else {
       r.localPath = f.path;
       r.size = await f.length();

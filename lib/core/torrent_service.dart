@@ -147,8 +147,10 @@ class TorrentDownloadSnap {
   final int peers;
   final bool finished;
   final double? rate; // بايت/ثانية إن وفّرتها المكتبة
+  final String debug; // قيم المحرك الخام (للتشخيص)
   const TorrentDownloadSnap({
     this.rate,
+    this.debug = '',
     required this.hasMetadata,
     required this.progress,
     required this.peers,
@@ -192,10 +194,20 @@ class TorrentDownloader {
     if (t == null) return null;
     final d = t as dynamic;
     var p = 0.0;
+    var rawP = 0.0;
     try {
       p = (d.progress as num).toDouble();
+      rawP = p;
     } catch (_) {}
     if (p > 1) p /= 100;
+    var stateStr = '?';
+    try {
+      stateStr = d.state.toString().split('.').last;
+    } catch (_) {}
+    var pausedStr = '';
+    try {
+      pausedStr = d.isPaused == true ? ' paused' : '';
+    } catch (_) {}
     var fin = p >= 0.999;
     try {
       fin = fin || d.isFinished == true;
@@ -212,6 +224,7 @@ class TorrentDownloader {
       } catch (_) {}
     }
     return TorrentDownloadSnap(
+      debug: 'raw=${rawP.toStringAsFixed(4)} st=$stateStr$pausedStr',
       rate: rate,
       hasMetadata: t.hasMetadata,
       progress: p.clamp(0.0, 1.0),
