@@ -175,6 +175,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   children: [
                     if (Trakt.loggedIn) ...[
                       _stat('${TraktHistory.watchedMoviesCount}', 'فيلم شاهدته'),
+                      _stat('${TraktHistory.watchedShowsCount}', 'مسلسل شاهدته'),
                       _stat('${TraktHistory.watchedEpisodesCount}', 'حلقة شاهدتها'),
                     ],
                     _stat('${WatchlistStore.rawEntries().length}', 'بقائمتي'),
