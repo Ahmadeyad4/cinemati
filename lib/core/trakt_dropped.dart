@@ -147,9 +147,12 @@ class TraktDropped {
     try {
       final res = await Trakt.post(dropped ? '/users/hidden/dropped' : '/users/hidden/dropped/remove', body);
       // Trakt ردّ وما لقى المسلسل عنده (معرّف مختلف): الإيقاف ما راح ينحفظ، نرجّعه
-      final nf = (res is Map ? (res['not_found'] as Map?)?['shows'] : null) as List?;
-      if (dropped && nf != null && nf.isNotEmpty) {
-        throw TraktException('Trakt ما لقى هذا المسلسل عنده');
+      if (dropped && res is Map) {
+        final notFound = res['not_found'];
+        final nf = notFound is Map ? notFound['shows'] : null;
+        if (nf is List && nf.isNotEmpty) {
+          throw TraktException('Trakt ما لقى هذا المسلسل عنده');
+        }
       }
     } on TraktException {
       // رفض صريح من Trakt (أو انتهت الجلسة): نرجّع الحالة السابقة
