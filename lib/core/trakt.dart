@@ -220,8 +220,12 @@ class Trakt {
     final uri = Uri.parse('${oauthHost ? _authBase : _base}$path');
     final req = http.Request(method, uri)..headers.addAll(_headers(auth: auth));
     if (body != null) req.body = jsonEncode(body);
-    final streamed = await req.send().timeout(const Duration(seconds: 20));
-    return http.Response.fromStream(streamed);
+    // سحب كل المشاهَد (/sync/watched/*) رد كبير ويتأخر عند الأرشيف الطويل: مهلة أطول حتى ما يفشل بصمت
+    final big = method == 'GET' && path.startsWith('/sync/watched');
+    final wait = Duration(seconds: big ? 90 : 20);
+    final streamed = await req.send().timeout(wait);
+    final res = http.Response.fromStream(streamed);
+    return big ? res.timeout(wait) : res;
   }
 
   // ───────────── تسجيل الدخول (Device Code) ─────────────
