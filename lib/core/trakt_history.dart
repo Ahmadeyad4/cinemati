@@ -23,6 +23,38 @@ class TraktHistory {
 
   static bool _syncing = false;
 
+  // تعديلاتك المحلية الأخيرة (علّمت/ألغيت علامة مشاهدة). مزامنة Trakt ما تمسحها قبل ما تعدّي هالمهلة،
+  // لأن Trakt يتأخر أو يخزّن قراءته شوي فيرجّع القديم ويلغي علامتك "لوحده".
+  static const _recentMs = 10 * 60 * 1000;
+  static final Map<String, ({bool watched, int at})> _recent = {};
+
+  static String _rk(String type, String key, String? tag) => type == 'series' ? 'e|$key|$tag' : 'm|$key';
+
+  static void _recordRecent(String type, List<String> keys, Iterable<String?> tags, bool watched) {
+    final at = DateTime.now().millisecondsSinceEpoch;
+    for (final k in keys) {
+      for (final t in tags) {
+        _recent[_rk(type, k, t)] = (watched: watched, at: at);
+      }
+    }
+  }
+
+  static void _forgetRecent(String type, List<String> keys, Iterable<String?> tags) {
+    for (final k in keys) {
+      for (final t in tags) {
+        _recent.remove(_rk(type, k, t));
+      }
+    }
+  }
+
+  /// كم عنصر قبلها Trakt من طلب الإضافة (null = الرد ما فيه هالمعلومة)
+  static int? _added(dynamic res, bool episodes) {
+    if (res is! Map) return null;
+    final a = res['added'];
+    if (a is! Map) return null;
+    return _int(a[episodes ? 'episodes' : 'movies']);
+  }
+
   // ───────────── التحميل والحفظ ─────────────
 
   static void _ensure() {
@@ -58,6 +90,7 @@ class TraktHistory {
 
   /// عند تسجيل الخروج
   static void reset() {
+    _recent.clear();
     _movies = null;
     _eps = null;
     _remote = null;
@@ -136,6 +169,7 @@ class TraktHistory {
         watched ? _movies!.add(k) : _movies!.remove(k);
       }
     }
+    _recordRecent(type, keys, [type == 'series' ? '$season:$episode' : null], watched);
     _saveWatched();
     if (type == 'series') {
       // تقدّم المسلسل (الحلقة التالية) صار قديم. إذا مسلسل جديد عليك نسحب القائمة من Trakt بعد شوي.
@@ -199,7 +233,8 @@ class TraktHistory {
   }
 
   /// علّم مشاهَد / ألغِ العلامة. الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
-  static Future<void> setWatched({
+  /// يرجع false إذا Trakt ردّ وما لقى العنصر (معرّف أو ترقيم مختلف عنده): نرجّع العلامة المحلية حتى ما تبقى كاذبة.
+  static Future<bool> setWatched({
     required String type,
     String? imdb,
     String? tmdb,
@@ -207,8 +242,10 @@ class TraktHistory {
     int? episode,
     required bool watched,
   }) async {
-    if (!Trakt.loggedIn) return;
+    if (!Trakt.loggedIn) return true;
     markLocal(type: type, imdb: imdb, tmdb: tmdb, season: season, episode: episode, watched: watched);
+    final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
+    final tags = [type == 'series' ? '$season:$episode' : null];
     final body = _body(
       type: type,
       imdb: imdb,
@@ -217,14 +254,28 @@ class TraktHistory {
       episode: episode,
       watchedAt: watched ? DateTime.now().toUtc().toIso8601String() : null,
     );
-    if (body == null) return;
+    if (body == null) {
+      // ما كو معرّف يقبله Trakt: العلامة ما راح توصل له، فنلغيها
+      if (watched) {
+        markLocal(type: type, imdb: imdb, tmdb: tmdb, season: season, episode: episode, watched: false);
+        _forgetRecent(type, keys, tags);
+        return false;
+      }
+      return true;
+    }
     try {
-      await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      final res = await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
       // Trakt استلم التغيير: نبطّل أي تقدّم انجلب قبل ما يوصل
       if (type == 'series') TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      if (watched && _added(res, type == 'series') == 0) {
+        markLocal(type: type, imdb: imdb, tmdb: tmdb, season: season, episode: episode, watched: false);
+        _forgetRecent(type, keys, tags);
+        return false;
+      }
     } catch (_) {
       await _enqueue(watched, body);
     }
+    return true;
   }
 
   /// عدد الأفلام اللي شفتها (الفيلم ينخزّن بمفتاحين imdb وtmdb، فناخذ الأكبر حتى ما ينعدّ مرتين)
@@ -259,23 +310,30 @@ class TraktHistory {
   }
 
   /// علّم كل حلقات الموسم مشاهَدة / ألغِ العلامة عنها كلها بطلب واحد لـ Trakt.
-  /// الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
-  static Future<void> setSeasonWatched({
+  /// يرجع false إذا Trakt قبل أقل من العدد المطلوب (بعض الحلقات مو موجودة عنده بنفس الترقيم).
+  /// إذا ما قبل ولا وحدة نرجّع العلامات المحلية.
+  static Future<bool> setSeasonWatched({
     String? imdb,
     String? tmdb,
     required int season,
     required List<int> episodes,
     required bool watched,
   }) async {
-    if (!Trakt.loggedIn || episodes.isEmpty) return;
+    if (!Trakt.loggedIn || episodes.isEmpty) return true;
     _ensure();
     final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
-    for (final k in keys) {
-      final set = _eps!.putIfAbsent(k, () => <String>{});
-      for (final n in episodes) {
-        watched ? set.add('$season:$n') : set.remove('$season:$n');
+    final tags = [for (final n in episodes) '$season:$n'];
+    void apply(bool w) {
+      for (final k in keys) {
+        final set = _eps!.putIfAbsent(k, () => <String>{});
+        for (final t in tags) {
+          w ? set.add(t) : set.remove(t);
+        }
       }
     }
+
+    apply(watched);
+    _recordRecent('series', keys, tags, watched);
     _saveWatched();
     final found = TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
     if (!found) _scheduleWatchedRefresh();
@@ -287,7 +345,16 @@ class TraktHistory {
     } else if (tmdb != null && int.tryParse(tmdb) != null) {
       ids = {'tmdb': int.parse(tmdb)};
     }
-    if (ids == null) return;
+    if (ids == null) {
+      if (watched) {
+        apply(false);
+        _forgetRecent('series', keys, tags);
+        _saveWatched();
+        version.value++;
+        return false;
+      }
+      return true;
+    }
     final at = DateTime.now().toUtc().toIso8601String();
     final body = {
       'shows': [
@@ -305,11 +372,22 @@ class TraktHistory {
       ],
     };
     try {
-      await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      final res = await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
       TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      final added = watched ? _added(res, true) : null;
+      if (added != null && added < episodes.length) {
+        if (added == 0) {
+          apply(false);
+          _forgetRecent('series', keys, tags);
+          _saveWatched();
+          version.value++;
+        }
+        return false;
+      }
     } catch (_) {
       await _enqueue(watched, body);
     }
+    return true;
   }
 
   /// من videoId (tt123 أو tt123:1:2) مثل ما يستعمله المشغّل
@@ -416,6 +494,19 @@ class TraktHistory {
         ));
       }
     }
+
+    // تعديلاتك المحلية الأخيرة تتغلّب على رد Trakt (ممكن ما وصله التغيير أو يرجّع نسخة قديمة)
+    final cutoff = DateTime.now().millisecondsSinceEpoch - _recentMs;
+    _recent.removeWhere((_, v) => v.at < cutoff);
+    _recent.forEach((key, v) {
+      final parts = key.split('|');
+      if (parts[0] == 'm') {
+        v.watched ? ms.add(parts[1]) : ms.remove(parts[1]);
+      } else {
+        final set = es.putIfAbsent(parts[1], () => <String>{});
+        v.watched ? set.add(parts[2]) : set.remove(parts[2]);
+      }
+    });
 
     _ensure();
     _movies = ms;
