@@ -302,7 +302,10 @@ class _TraktScreenState extends State<TraktScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Trakt')),
-      body: ListView(padding: const EdgeInsets.all(16), children: _body()),
+      body: ListView(
+        padding: EdgeInsets.fromLTRB(16, 16, 16, 16 + MediaQuery.paddingOf(context).bottom),
+        children: _body(),
+      ),
     );
   }
 
@@ -641,7 +644,7 @@ class _TraktListScreenState extends State<TraktListScreen> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.paddingOf(context).bottom),
             sliver: SliverGrid(
               gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: posterWidth(context) + 16,
