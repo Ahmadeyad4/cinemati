@@ -157,6 +157,35 @@ class _DetailsScreenState extends State<DetailsScreen> {
     );
   }
 
+  /// علّم كل حلقات الموسم المعروض مشاهَدة (أو ألغِ العلامة إذا كلها مشاهَدة أصلاً)
+  Future<void> _toggleSeasonWatched(_Ids ids, List<Episode> eps) async {
+    if (eps.isEmpty) return;
+    final allWatched = eps.every((e) => TraktHistory.isEpisodeWatched(
+        imdb: ids.imdb, tmdb: ids.tmdb, season: e.season, episode: e.number));
+    final target = !allWatched;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(target ? 'علّم الموسم كله مشاهَد؟' : 'إلغاء المشاهدة عن الموسم؟'),
+        content: Text(target
+            ? 'راح تتعلّم ${eps.length} حلقة من الموسم ${eps.first.season} كمشاهَدة وتنرسل لـ Trakt.'
+            : 'راح تنشال علامة المشاهدة عن ${eps.length} حلقة من الموسم ${eps.first.season}.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await TraktHistory.setSeasonWatched(
+      imdb: ids.imdb,
+      tmdb: ids.tmdb,
+      season: eps.first.season,
+      episodes: [for (final e in eps) e.number],
+      watched: target,
+    );
+  }
+
   /// فتح الإعلان التشويقي على يوتيوب (تطبيق يوتيوب أو المتصفح)
   Future<void> _openTrailer(_Ids ids) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -706,6 +735,21 @@ class _DetailsScreenState extends State<DetailsScreen> {
                           style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
                         ),
                         const Spacer(),
+                        if (Trakt.loggedIn)
+                          ValueListenableBuilder<int>(
+                            valueListenable: TraktHistory.version,
+                            builder: (_, __, ___) {
+                              final all = eps.every((e) => TraktHistory.isEpisodeWatched(
+                                  imdb: ids.imdb, tmdb: ids.tmdb, season: e.season, episode: e.number));
+                              return IconButton(
+                                visualDensity: VisualDensity.compact,
+                                tooltip: all ? 'إلغاء مشاهدة الكل' : 'علّم الكل مشاهَد',
+                                icon: Icon(all ? Icons.check_circle : Icons.done_all,
+                                    color: all ? const Color(0xFF66BB6A) : null),
+                                onPressed: () => _toggleSeasonWatched(ids, eps),
+                              );
+                            },
+                          ),
                         TextButton.icon(
                           icon: const Icon(Icons.download, size: 18),
                           label: const Text('تنزيل الكل'),
