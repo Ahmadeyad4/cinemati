@@ -135,7 +135,7 @@ class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
         ),
       );
       if (ok != true) return;
-      await AddonStore.add(AddonClient.normalize(raw));
+      await AddonStore.add(AddonClient.normalize(raw), name: m.name);
       _msgKey.currentState?.showSnackBar(SnackBar(content: Text('تمت إضافة ${m.name}')));
     } catch (e) {
       _msgKey.currentState?.showSnackBar(SnackBar(content: Text('تعذّر تثبيت الإضافة: $e')));
