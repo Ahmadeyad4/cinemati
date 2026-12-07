@@ -227,6 +227,25 @@ class TraktHistory {
     }
   }
 
+  /// عدد الأفلام اللي شفتها (الفيلم ينخزّن بمفتاحين imdb وtmdb، فناخذ الأكبر حتى ما ينعدّ مرتين)
+  static int get watchedMoviesCount {
+    _ensure();
+    final i = _movies!.where((k) => k.startsWith('imdb:')).length;
+    final t = _movies!.where((k) => k.startsWith('tmdb:')).length;
+    return i > t ? i : t;
+  }
+
+  /// عدد الحلقات اللي شفتها (نفس فكرة المفتاحين)
+  static int get watchedEpisodesCount {
+    _ensure();
+    var i = 0, t = 0;
+    _eps!.forEach((k, v) {
+      if (k.startsWith('imdb:')) i += v.length;
+      if (k.startsWith('tmdb:')) t += v.length;
+    });
+    return i > t ? i : t;
+  }
+
   /// علّم كل حلقات الموسم مشاهَدة / ألغِ العلامة عنها كلها بطلب واحد لـ Trakt.
   /// الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
   static Future<void> setSeasonWatched({
