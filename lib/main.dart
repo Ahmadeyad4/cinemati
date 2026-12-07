@@ -10,6 +10,7 @@ import 'core/progress_store.dart';
 import 'core/skip_store.dart';
 import 'core/tmdb_cache.dart';
 import 'core/trakt.dart';
+import 'core/trakt_history.dart';
 import 'core/trakt_sync.dart';
 import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
@@ -65,7 +66,8 @@ class CinematiApp extends StatefulWidget {
   State<CinematiApp> createState() => _CinematiAppState();
 }
 
-class _CinematiAppState extends State<CinematiApp> {
+class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
+  int _lastResumeSync = DateTime.now().millisecondsSinceEpoch;
   final _navKey = GlobalKey<NavigatorState>();
   final _msgKey = GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<Uri>? _sub;
@@ -73,6 +75,7 @@ class _CinematiAppState extends State<CinematiApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // يستقبل روابط stremio:// (وأيضاً الرابط الذي فتح التطبيق من البداية)
     _sub = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
     // فحص التحديث بعد ما يفتح التطبيق بثواني (مرة كل 3 ساعات بالكثير)
@@ -93,8 +96,19 @@ class _CinematiAppState extends State<CinematiApp> {
     await checkForUpdate(ctx);
   }
 
+  /// رجعت للتطبيق (مثلاً بعد ما علّمت حلقات بتطبيق Trakt الرسمي): مزامنة المشاهَد، مرة كل دقيقتين بالكثير
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !Trakt.loggedIn) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastResumeSync < 2 * 60 * 1000) return;
+    _lastResumeSync = now;
+    TraktHistory.sync().catchError((_) {});
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _sub?.cancel();
     super.dispose();
   }
