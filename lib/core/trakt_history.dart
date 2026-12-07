@@ -235,6 +235,18 @@ class TraktHistory {
     return i > t ? i : t;
   }
 
+  /// عدد المسلسلات اللي شفت منها حلقة وحدة على الأقل (نفس فكرة المفتاحين)
+  static int get watchedShowsCount {
+    _ensure();
+    var i = 0, t = 0;
+    _eps!.forEach((k, v) {
+      if (v.isEmpty) return;
+      if (k.startsWith('imdb:')) i++;
+      if (k.startsWith('tmdb:')) t++;
+    });
+    return i > t ? i : t;
+  }
+
   /// عدد الحلقات اللي شفتها (نفس فكرة المفتاحين)
   static int get watchedEpisodesCount {
     _ensure();
