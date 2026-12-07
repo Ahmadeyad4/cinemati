@@ -21,18 +21,22 @@ class _Group {
   _Group(this.key, this.title, this.isSeries, this.poster);
 }
 
+const _showDebug = true;
+
 class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({super.key});
 
   String _torrentLine(DownloadRecord r) {
-    final parts = <String>['جاري التنزيل ${(r.progress * 100).round()}%'];
+    final parts = <String>['جاري التنزيل ${DownloadManager.fmtPct(r.progress)}'];
     if (r.speed > 0) parts.add(DownloadManager.fmtSpeed(r.speed));
     if (r.etaSec != null) parts.add('باقي ${DownloadManager.fmtEta(r.etaSec!)}');
     final size = r.size;
     if (size != null && size > 0) {
-      parts.add('${(size * r.progress / 1048576).round()} / ${(size / 1048576).round()} MB');
+      parts.add(DownloadManager.fmtDoneOfTotal(size, r.progress));
     }
     parts.add('${r.peers} مصدر');
+    // قريب يخلص بس ما في مصادر: نوضح السبب بدل ما يبين وكأنه عالق على 100%
+    if (r.progress >= 0.99 && r.peers == 0 && r.speed <= 0) parts.add('بانتظار آخر القطع');
     return parts.join(' • ');
   }
 
@@ -44,12 +48,12 @@ class DownloadsScreen extends StatelessWidget {
         return r.isTorrent ? 'جاري جلب معلومات التورنت... (${r.peers} مصدر)' : 'بالانتظار';
       case TaskStatus.running:
         if (r.isTorrent) return _torrentLine(r);
-        return 'جاري التنزيل ${(r.progress * 100).round()}%';
+        return 'جاري التنزيل ${DownloadManager.fmtPct(r.progress)}';
       case TaskStatus.complete:
         final mb = r.size != null && r.size! > 0 ? ' • ${(r.size! / 1048576).round()} MB' : '';
         return 'مكتمل$mb${r.subFilename != null ? (r.subFilename2 != null ? ' • مع ترجمتين' : ' • مع ترجمة') : ''}';
       case TaskStatus.paused:
-        return 'متوقف ${(r.progress * 100).round()}%';
+        return 'متوقف ${DownloadManager.fmtPct(r.progress)}';
       case TaskStatus.waitingToRetry:
         return 'إعادة المحاولة...';
       case TaskStatus.notFound:
@@ -339,6 +343,9 @@ class DownloadsScreen extends StatelessWidget {
                       Text(subtitle, style: const TextStyle(fontSize: 12, color: Colors.white60)),
                     const SizedBox(height: 4),
                     Text(_statusText(r), maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: _statusColor(r))),
+                    // تشخيص مؤقت: يبين قيم المحرك الخام. غيّر _showDebug إلى false لإخفائه
+                    if (_showDebug && r.isTorrent && !r.isComplete && r.debug.isNotEmpty)
+                      Text(r.debug, style: const TextStyle(fontSize: 10, color: Colors.white38)),
                     if (scanText.isNotEmpty)
                       Text(scanText, style: const TextStyle(fontSize: 12, color: Colors.white54)),
                     if (scanning)
