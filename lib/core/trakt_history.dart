@@ -533,6 +533,55 @@ class TraktHistory {
     _scheduleProgressRefresh(); // مسلسل جديد دخل القائمة: نجلب تقدّمه حتى تطلع علامته
   }
 
+  /// يسحب الحلقات المشاهدة لمسلسل واحد من Trakt ويحدّث الكاش (بدون مزامنة كاملة)
+  static Future<void> refreshShow({String? imdb, String? tmdb}) async {
+    if (!Trakt.loggedIn || (imdb == null && tmdb == null)) return;
+    var id = imdb;
+    if (id == null) {
+      final r = await Trakt.get('/search/tmdb/$tmdb?type=show');
+      if (r is List && r.isNotEmpty) {
+        final ids = ((r.first as Map)['show'] as Map?)?['ids'] as Map?;
+        final t = _int(ids?['trakt']);
+        if (t != null) id = '$t';
+      }
+    }
+    if (id == null) return;
+    final j = await Trakt.get('/shows/$id/progress/watched');
+    if (j is! Map) return;
+
+    final tags = <String>{};
+    for (final s in (j['seasons'] as List? ?? const [])) {
+      final sn = _int((s as Map)['number']);
+      if (sn == null || sn == 0) continue;
+      for (final e in (s['episodes'] as List? ?? const [])) {
+        final en = _int((e as Map)['number']);
+        if (en != null && e['completed'] == true) tags.add('$sn:$en');
+      }
+    }
+
+    // تعديلاتك المحلية الأخيرة تتغلّب على رد Trakt
+    final cutoff = DateTime.now().millisecondsSinceEpoch - _recentMs;
+    _recent.removeWhere((_, v) => v.at < cutoff);
+    final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
+    _recent.forEach((key, v) {
+      final parts = key.split('|');
+      if (parts[0] == 'e' && keys.contains(parts[1])) {
+        v.watched ? tags.add(parts[2]) : tags.remove(parts[2]);
+      }
+    });
+
+    _ensure();
+    for (final k in keys) {
+      if (tags.isEmpty) {
+        _eps!.remove(k);
+      } else {
+        _eps![k] = {...tags};
+      }
+    }
+    await _saveWatched();
+    version.value++;
+  }
+
   /// التقدّم الموقوف على أجهزة ثانية: videoId → نسبة
   static Future<void> refreshPlayback() async {
     final data = await Trakt.get('/sync/playback') as List? ?? const [];
