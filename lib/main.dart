@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'core/addon.dart';
 import 'core/addon_store.dart';
 import 'core/download_manager.dart';
+import 'core/episode_alerts.dart';
 import 'core/progress_store.dart';
 import 'core/skip_store.dart';
 import 'core/tmdb_cache.dart';
@@ -50,6 +51,10 @@ Future<void> main() async {
   // مزامنة هادئة بالخلفية إذا مسجّل دخول Trakt
   if (Trakt.loggedIn) {
     Future.delayed(const Duration(seconds: 3), () => TraktSync.syncWatchlist().catchError((_) => ''));
+  }
+  // تجديد جدولة تنبيهات الحلقات الجديدة (إذا مفعّلة)
+  if (Trakt.loggedIn && SettingsStore.episodeAlerts) {
+    Future.delayed(const Duration(seconds: 8), () => EpisodeAlerts.sync());
   }
 }
 
