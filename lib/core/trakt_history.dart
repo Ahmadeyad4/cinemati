@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'trakt.dart';
+import 'trakt_dropped.dart';
 import 'trakt_progress.dart';
 
 /// سجل المشاهدة مع Trakt:
@@ -95,6 +96,7 @@ class TraktHistory {
     _eps = null;
     _remote = null;
     TraktProgress.reset();
+    TraktDropped.reset();
     version.value++;
   }
 
@@ -113,6 +115,12 @@ class TraktHistory {
 
   /// فيلم شفته، أو مسلسل خلّصت كل حلقاته المعروضة
   static bool isItemWatched(MetaItem m) => m.type == 'series' ? TraktProgress.isSeriesCompleted(m) : isMovieWatched(m);
+
+  /// للإخفاء بالقوائم والترشيحات (خيار "إخفاء المشاهَد"): المشاهَد أو المسلسل الموقوف
+  static bool isItemHidden(MetaItem m) => isItemWatched(m) || TraktDropped.isDropped(m);
+
+  /// نفس isItemHidden بس لعنصر راجع من Trakt مباشرة
+  static bool isEntryHidden(TraktEntry e) => isEntryWatched(e) || TraktDropped.isEntryDropped(e);
 
   /// نفس isItemWatched بس لعنصر راجع من Trakt مباشرة (قبل جلب بياناته من TMDB)
   static bool isEntryWatched(TraktEntry e) {
@@ -463,6 +471,9 @@ class TraktHistory {
     _syncing = true;
     try {
       await flushPending();
+      try {
+        await TraktDropped.refresh(); // المسلسلات الموقوفة (تنحفظ على الحساب، فترجع على أي جهاز)
+      } catch (_) {} // ما نوقف باقي المزامنة عليها
       await refreshWatched();
       await refreshPlayback();
       TraktProgress.refreshStale().catchError((_) {}); // الحلقة التالية: بالخلفية
