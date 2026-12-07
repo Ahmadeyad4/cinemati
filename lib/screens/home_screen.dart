@@ -15,7 +15,6 @@ import '../widgets/poster_row.dart';
 import '../widgets/up_next_row.dart';
 import '../widgets/watchlist_row.dart';
 import 'discover_screen.dart';
-import 'settings_screen.dart';
 import 'trakt_screen.dart';
 
 class _RowData {
@@ -221,16 +220,6 @@ class HomeScreenState extends State<HomeScreen> {
             scrolledUnderElevation: 0,
             surfaceTintColor: Colors.transparent,
             title: const Text('سينماتي', style: TextStyle(fontWeight: FontWeight.w800)),
-            actions: [
-              IconButton(
-                tooltip: 'الإعدادات',
-                icon: const Icon(Icons.settings),
-                onPressed: () async {
-                  await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                  if (mounted) reload(); // ممكن تغيّرت الإضافات أو وضع Trakt
-                },
-              ),
-            ],
           ),
         ),
       ),
