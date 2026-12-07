@@ -60,6 +60,10 @@ class _DetailsScreenState extends State<DetailsScreen> {
   void initState() {
     super.initState();
     _ids = _resolve();
+    // مسلسل: نسحب علاماته من Trakt الآن (يبين اللي علّمته بالتطبيق الرسمي)
+    if (isSeries) {
+      _ids.then((ids) => TraktHistory.refreshShow(imdb: ids.imdb, tmdb: ids.tmdb)).catchError((_) {});
+    }
     _scroll.addListener(() {
       _titleOpacity.value = ((_scroll.offset - (_collapseAt - 60)) / 60).clamp(0.0, 1.0);
     });
