@@ -351,31 +351,32 @@ class Trakt {
   static Future<dynamic> put(String path, Object body) => _api('PUT', path, body: body);
   static Future<dynamic> delete(String path) => _api('DELETE', path);
 
-  /// يسحب قائمة كاملة من Trakt صفحة صفحة. Trakt يرجّع عدد الصفحات بالهيدر
-  /// (X-Pagination-Page-Count)، فنكمل لين آخر صفحة بدل ما نكتفي بأول 100.
-  /// إذا الرد بدون ترقيم (الهيدر مو موجود) يرجع كما هو.
-  static Future<List<dynamic>> getAll(String path, {int limit = 500}) async {
+  /// يسحب قائمة كاملة من Trakt. الطلب الأول بدون أي بارامتر (مثل قبل)، وإذا Trakt رجّع
+  /// بالهيدر (X-Pagination-Page-Count) إن كو أكثر من صفحة، نجيب الباقي بنفس حجم الصفحة.
+  static Future<List<dynamic>> getAll(String path) async {
     if (!loggedIn) throw TraktException('غير مسجّل دخول');
     await _refreshIfNeeded();
     final out = <dynamic>[];
-    var page = 1;
     var pages = 1;
-    do {
-      final sep = path.contains('?') ? '&' : '?';
-      final r = await _send('GET', '$path${sep}page=$page&limit=$limit');
+    var limit = 0;
+    for (var page = 1; page <= pages && page <= 200; page++) {
+      var p = path;
+      if (page > 1) p = '$path${path.contains('?') ? '&' : '?'}page=$page&limit=$limit';
+      final r = await _send('GET', p);
       if (r.statusCode == 401) {
         await TraktStore.clear();
         throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
       }
       if (r.statusCode == 420 || r.statusCode == 429) throw TraktException('حدّ Trakt: انتظر قليلاً وجرّب');
       if (r.statusCode < 200 || r.statusCode >= 300) throw TraktException('Trakt ${r.statusCode}');
-      if (r.body.isNotEmpty) {
-        final j = jsonDecode(utf8.decode(r.bodyBytes));
-        if (j is List) out.addAll(j);
+      final j = r.body.isEmpty ? null : jsonDecode(utf8.decode(r.bodyBytes));
+      if (j is List) out.addAll(j);
+      if (page == 1) {
+        pages = int.tryParse(r.headers['x-pagination-page-count'] ?? '') ?? 1;
+        limit = int.tryParse(r.headers['x-pagination-limit'] ?? '') ?? (j is List ? j.length : 0);
+        if (limit <= 0) break;
       }
-      pages = int.tryParse(r.headers['x-pagination-page-count'] ?? '') ?? 1;
-      page++;
-    } while (page <= pages && page <= 200);
+    }
     return out;
   }
 

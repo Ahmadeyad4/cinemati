@@ -472,7 +472,7 @@ class TraktHistory {
   /// يبدّل الكاش بالكامل بما عند Trakt (الأفلام والحلقات المشاهدة)
   static Future<void> refreshWatched() async {
     final movies = await Trakt.getAll('/sync/watched/movies');
-    final shows = await Trakt.getAll('/sync/watched/shows', limit: 200);
+    final shows = await Trakt.getAll('/sync/watched/shows');
 
     final ms = <String>{};
     for (final x in movies) {

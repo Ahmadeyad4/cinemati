@@ -93,9 +93,12 @@ class TraktSync {
       try {
         await syncProfile();
       } catch (_) {} // الاسم والصورة اختياريين، ما نوقف المزامنة عليهم
+      String? histErr;
       try {
         await TraktHistory.sync(); // المشاهَد + التقدّم من الأجهزة الثانية + الطابور
-      } catch (_) {} // اختياري أيضاً
+      } catch (e) {
+        histErr = '$e'; // ما نوقف المزامنة، بس نعرض السبب حتى نعرف ليش المشاهد ما تحدّث
+      }
       try {
         await TraktRatings.refresh(); // تقييماتك
       } catch (_) {}
@@ -131,7 +134,8 @@ class TraktSync {
       if (toPush.isNotEmpty) await Trakt.addAllToWatchlist(toPush);
 
       await TraktStore.setLastSync(DateTime.now().millisecondsSinceEpoch);
-      return 'سُحب ${pulled.length} • رُفع ${toPush.length} • حُذف $deleted';
+      return 'سُحب ${pulled.length} • رُفع ${toPush.length} • حُذف $deleted'
+          '${histErr == null ? '' : '\n⚠ فشل سحب المشاهدة: $histErr'}';
     } finally {
       _running = false;
     }
