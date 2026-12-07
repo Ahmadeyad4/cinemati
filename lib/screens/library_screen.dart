@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../core/watchlist_store.dart';
@@ -68,7 +69,7 @@ class _WatchlistTabState extends State<_WatchlistTab> with AutomaticKeepAliveCli
   List<MetaItem> _visible() {
     var items = WatchlistStore.items();
     if (_type != 'all') items = [for (final m in items) if (m.type == _type) m];
-    if (_hideWatched) items = [for (final m in items) if (!TraktHistory.isItemWatched(m)) m];
+    if (_hideWatched) items = [for (final m in items) if (!TraktHistory.isItemHidden(m)) m];
     if (_byName) items.sort((a, b) => a.name.compareTo(b.name));
     return items;
   }
@@ -108,7 +109,7 @@ class _WatchlistTabState extends State<_WatchlistTab> with AutomaticKeepAliveCli
     return ValueListenableBuilder<Box>(
       valueListenable: WatchlistStore.box.listenable(),
       builder: (context, _, __) => AnimatedBuilder(
-        animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+        animation: Listenable.merge([TraktHistory.version, TraktProgress.version, TraktDropped.version]),
         builder: (context, _) {
           if (WatchlistStore.items().isEmpty) {
             return const _Empty(

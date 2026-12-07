@@ -7,6 +7,7 @@ import '../core/progress_store.dart';
 import '../core/season_download.dart';
 import '../core/tmdb.dart';
 import '../core/trakt.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_ratings.dart';
 import '../core/watchlist_store.dart';
@@ -144,6 +145,29 @@ class _DetailsScreenState extends State<DetailsScreen> {
   }
 
   /// علامة "شفته" للفيلم (تنرسل لـ Trakt)
+  /// إيقاف متابعة المسلسل (Drop) أو استئنافه. ينحفظ على حساب Trakt، فيرجع على أي جهاز.
+  Future<void> _toggleDropped(_Ids ids) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final tmdb = ids.tmdb ?? (item.isTmdb ? item.id : null);
+    final now = TraktDropped.isDroppedIds(imdb: ids.imdb, tmdb: tmdb);
+    try {
+      await TraktDropped.set(
+        title: item.name,
+        year: int.tryParse(item.year ?? ''),
+        imdb: ids.imdb,
+        tmdb: tmdb,
+        dropped: !now,
+      );
+      messenger.showSnackBar(SnackBar(
+        content: Text(now
+            ? 'رجّعت متابعة ${item.name}'
+            : 'أوقفت ${item.name}. ما راح يطلع بالحلقة التالية، وسجل مشاهدتك يبقى'),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('تعذر حفظ الإيقاف: $e')));
+    }
+  }
+
   Future<void> _toggleMovieWatched(_Ids ids) async {
     final now = TraktHistory.isMovieWatched(item);
     final ok = await TraktHistory.setWatched(type: 'movie', imdb: ids.imdb, tmdb: ids.tmdb ?? (item.isTmdb ? item.id : null), watched: !now);
@@ -503,6 +527,19 @@ class _DetailsScreenState extends State<DetailsScreen> {
                     color: w ? const Color(0xFF66BB6A) : null),
                 label: Text(w ? 'شفته' : 'علّم كمشاهَد'),
                 onPressed: () => _toggleMovieWatched(ids),
+              );
+            },
+          ),
+        if (isSeries)
+          ValueListenableBuilder<int>(
+            valueListenable: TraktDropped.version,
+            builder: (_, __, ___) {
+              final d = TraktDropped.isDroppedIds(imdb: ids.imdb, tmdb: tmdb);
+              return FilledButton.tonalIcon(
+                icon: Icon(d ? Icons.play_circle_outline : Icons.pause_circle_outline,
+                    color: d ? const Color(0xFFFFA726) : null),
+                label: Text(d ? 'موقوف • اضغط للاستئناف' : 'أوقف مشاهدته'),
+                onPressed: () => _toggleDropped(ids),
               );
             },
           ),

@@ -6,6 +6,7 @@ import '../core/settings_store.dart';
 import '../core/updater.dart';
 import '../widgets/update_dialog.dart';
 import '../core/trakt.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../core/trakt_sync.dart';
@@ -184,6 +185,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ),
           ),
+          if (Trakt.loggedIn) ...[
+            const SizedBox(height: 8),
+            Card(
+              child: ValueListenableBuilder<int>(
+                valueListenable: TraktDropped.version,
+                builder: (_, __, ___) => ListTile(
+                  leading: const Icon(Icons.pause_circle_outline, color: Color(0xFFFFA726)),
+                  title: const Text('المسلسلات الموقوفة'),
+                  subtitle: Text(TraktDropped.count == 0 ? 'ما أوقفت أي مسلسل' : '${TraktDropped.count} مسلسل'),
+                  trailing: const Icon(Icons.chevron_left),
+                  onTap: () => _openWatched(2),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Card(
             child: ListTile(

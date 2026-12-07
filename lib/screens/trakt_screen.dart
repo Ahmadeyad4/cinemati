@@ -618,7 +618,7 @@ class _TraktListScreenState extends State<TraktListScreen> {
     final all = _items;
     if (all == null) return const Center(child: CircularProgressIndicator());
     if (all.isEmpty) return const Center(child: Text('القائمة فارغة'));
-    final shown = _hide ? [for (final e in all) if (!TraktHistory.isEntryWatched(e.key)) e] : all;
+    final shown = _hide ? [for (final e in all) if (!TraktHistory.isEntryHidden(e.key)) e] : all;
     final hidden = all.length - shown.length;
     // شبكة بعرض الشاشة كاملاً (نفس شاشة المكتبة): كانت Wrap بعرض المحتوى فقط فتطلع البوسترات مزاحة وتترك فراغ جنب الشاشة
     return CustomScrollView(

@@ -111,7 +111,7 @@ class HomeScreenState extends State<HomeScreen> {
 
   /// نشيل الأفلام المشاهدة والمسلسلات المكتملة (إذا الخيار شغّال) قبل ما نجيب بياناتها من TMDB
   List<TraktEntry> _visible(List<TraktEntry> e) =>
-      TraktStore.homeHideWatched ? [for (final x in e) if (!TraktHistory.isEntryWatched(x)) x] : e;
+      TraktStore.homeHideWatched ? [for (final x in e) if (!TraktHistory.isEntryHidden(x)) x] : e;
 
   Future<List<MetaItem>> _traktRecs(String type) async {
     final e = _visible(await Trakt.recommendations(type));
