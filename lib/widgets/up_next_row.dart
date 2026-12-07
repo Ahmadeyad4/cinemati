@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../core/models.dart';
 import '../core/progress_store.dart';
 import '../core/tmdb.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../core/trakt_sync.dart';
@@ -26,7 +27,7 @@ class _UpNextRowState extends State<UpNextRow> {
   /// بوستر/وصف المسلسلات (من TMDB) حتى ما نعيد جلبها كل مرة يتحدّث فيها الصف
   static final Map<int, MetaItem> _metas = {};
 
-  late final Listenable _changes = Listenable.merge([TraktHistory.version, TraktProgress.version]);
+  late final Listenable _changes = Listenable.merge([TraktHistory.version, TraktProgress.version, TraktDropped.version]);
   List<UpNextItem> _items = const [];
 
   @override
@@ -44,12 +45,14 @@ class _UpNextRowState extends State<UpNextRow> {
   }
 
   List<UpNextItem> _cached() => TraktProgress.cachedUpNext(
-        skipIf: (r, s, e) => TraktHistory.isEpisodeWatched(
-          imdb: r.imdb,
-          tmdb: r.tmdb?.toString(),
-          season: s,
-          episode: e,
-        ),
+        skipIf: (r, s, e) =>
+            TraktDropped.isDroppedIds(imdb: r.imdb, tmdb: r.tmdb?.toString()) || // المسلسل الموقوف ما يطلع هنا
+            TraktHistory.isEpisodeWatched(
+              imdb: r.imdb,
+              tmdb: r.tmdb?.toString(),
+              season: s,
+              episode: e,
+            ),
       );
 
   void _reload() {

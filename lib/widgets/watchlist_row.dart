@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/trakt.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../core/watchlist_store.dart';
@@ -19,12 +20,12 @@ class WatchlistRow extends StatelessWidget {
       valueListenable: WatchlistStore.box.listenable(),
       builder: (context, _, __) => AnimatedBuilder(
         // يتحدّث لما تتغيّر المشاهدة أو يوصل تقدّم المسلسلات من Trakt
-        animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+        animation: Listenable.merge([TraktHistory.version, TraktProgress.version, TraktDropped.version]),
         builder: (context, _) {
           final hide = Trakt.loggedIn && TraktStore.homeHideWatched;
           final items = [
             for (final m in WatchlistStore.items())
-              if (!(hide && TraktHistory.isItemWatched(m))) m
+              if (!(hide && TraktHistory.isItemHidden(m))) m
           ];
           if (items.isEmpty) return const SizedBox.shrink();
           return Column(

@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../core/download_manager.dart';
 import '../core/models.dart';
+import '../core/trakt_dropped.dart';
 import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../screens/details_screen.dart';
@@ -85,9 +86,9 @@ class PosterCard extends StatelessWidget {
       ),
       // الفيلم المشاهَد (أو المسلسل المكتمل) يظهر باهتاً بكل مكان فيه بطاقات
       child: AnimatedBuilder(
-        animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+        animation: Listenable.merge([TraktHistory.version, TraktProgress.version, TraktDropped.version]),
         builder: (_, child) => Opacity(
-          opacity: TraktHistory.isItemWatched(item) ? 0.45 : 1.0,
+          opacity: TraktHistory.isItemHidden(item) ? 0.45 : 1.0,
           child: child,
         ),
         child: SizedBox(
@@ -131,20 +132,25 @@ class PosterCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // ✓ للفيلم اللي شفته أو المسلسل اللي خلّصته (من Trakt)
+                  // ✓ للفيلم اللي شفته أو المسلسل اللي خلّصته، وعلامة ⏸ برتقالية للمسلسل الموقوف (من Trakt)
                   AnimatedBuilder(
-                    animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
-                    builder: (_, __) => TraktHistory.isItemWatched(item)
-                        ? PositionedDirectional(
-                            top: 6,
-                            end: 6,
-                            child: Container(
-                              padding: const EdgeInsets.all(3),
-                              decoration: const BoxDecoration(color: Color(0xFF2E7D32), shape: BoxShape.circle),
-                              child: const Icon(Icons.check, size: 13, color: Colors.white),
-                            ),
-                          )
-                        : const SizedBox.shrink(),
+                    animation: Listenable.merge([TraktHistory.version, TraktProgress.version, TraktDropped.version]),
+                    builder: (_, __) {
+                      final watched = TraktHistory.isItemWatched(item);
+                      if (!watched && !TraktDropped.isDropped(item)) return const SizedBox.shrink();
+                      return PositionedDirectional(
+                        top: 6,
+                        end: 6,
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: watched ? const Color(0xFF2E7D32) : const Color(0xFFEF6C00),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(watched ? Icons.check : Icons.pause, size: 13, color: Colors.white),
+                        ),
+                      );
+                    },
                   ),
                   // الشارة تتحدث لحالها لما ينزل شي أو ينحذف
                   AnimatedBuilder(
