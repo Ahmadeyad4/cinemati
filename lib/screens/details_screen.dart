@@ -142,13 +142,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
   /// علامة "شفته" للفيلم (تنرسل لـ Trakt)
   Future<void> _toggleMovieWatched(_Ids ids) async {
     final now = TraktHistory.isMovieWatched(item);
-    await TraktHistory.setWatched(type: 'movie', imdb: ids.imdb, tmdb: ids.tmdb ?? (item.isTmdb ? item.id : null), watched: !now);
+    final ok = await TraktHistory.setWatched(type: 'movie', imdb: ids.imdb, tmdb: ids.tmdb ?? (item.isTmdb ? item.id : null), watched: !now);
+    if (!ok) _traktRejected('الفيلم');
   }
 
   /// علامة "شفتها" للحلقة (تنرسل لـ Trakt)
   Future<void> _toggleEpWatched(_Ids ids, Episode ep) async {
     final now = TraktHistory.isEpisodeWatched(imdb: ids.imdb, tmdb: ids.tmdb, season: ep.season, episode: ep.number);
-    await TraktHistory.setWatched(
+    final ok = await TraktHistory.setWatched(
       type: 'series',
       imdb: ids.imdb,
       tmdb: ids.tmdb,
@@ -156,6 +157,15 @@ class _DetailsScreenState extends State<DetailsScreen> {
       episode: ep.number,
       watched: !now,
     );
+    if (!ok) _traktRejected('الحلقة');
+  }
+
+  /// Trakt ردّ وما لقى العنصر: العلامة تنلغي محلياً حتى ما تبين مشاهَدة وهي مو مسجّلة عنده
+  void _traktRejected(String what) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Trakt ما قبل $what (غالباً الترقيم أو المعرّف يختلف عنده)، ما انسجلت مشاهَدة'),
+    ));
   }
 
   /// علّم كل حلقات الموسم المعروض مشاهَدة (أو ألغِ العلامة إذا كلها مشاهَدة أصلاً)
@@ -178,13 +188,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
       ),
     );
     if (ok != true) return;
-    await TraktHistory.setSeasonWatched(
+    final done = await TraktHistory.setSeasonWatched(
       imdb: ids.imdb,
       tmdb: ids.tmdb,
       season: eps.first.season,
       episodes: [for (final e in eps) e.number],
       watched: target,
     );
+    if (!done) _traktRejected('كل حلقات الموسم');
   }
 
   /// ضغطة مطوّلة على حلقة: علّم من أول الموسم لحد هذي الحلقة كمشاهَدة
@@ -203,13 +214,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
       ),
     );
     if (ok != true) return;
-    await TraktHistory.setSeasonWatched(
+    final done = await TraktHistory.setSeasonWatched(
       imdb: ids.imdb,
       tmdb: ids.tmdb,
       season: ep.season,
       episodes: upTo,
       watched: true,
     );
+    if (!done) _traktRejected('كل هالحلقات');
   }
 
   /// فتح الإعلان التشويقي على يوتيوب (تطبيق يوتيوب أو المتصفح)
