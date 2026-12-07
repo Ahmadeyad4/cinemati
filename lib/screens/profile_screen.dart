@@ -13,6 +13,7 @@ import '../core/trakt_sync.dart';
 import '../core/watchlist_store.dart';
 import 'addons_screen.dart';
 import 'trakt_screen.dart';
+import 'watched_screen.dart';
 
 /// "حسابي": الصورة والاسم، إحصائيات المشاهدة، الإضافات، Trakt، التحديثات (تاب بالشريط السفلي، حلّ محل الإعدادات)
 class ProfileScreen extends StatefulWidget {
@@ -113,15 +114,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (mounted) setState(() {});
   }
 
-  Widget _stat(String value, String label) => Expanded(
-        child: Column(
-          children: [
-            Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 2),
-            Text(label, style: const TextStyle(fontSize: 12, color: Colors.white60)),
-          ],
+  Widget _stat(String value, String label, {VoidCallback? onTap}) => Expanded(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              children: [
+                Text(value, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text(label, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+              ],
+            ),
+          ),
         ),
       );
+
+  void _openWatched(int tab) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => WatchedScreen(initialTab: tab)));
 
   Future<void> _openTrakt() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
@@ -174,9 +185,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 builder: (_, __, ___) => Row(
                   children: [
                     if (Trakt.loggedIn) ...[
-                      _stat('${TraktHistory.watchedMoviesCount}', 'فيلم شاهدته'),
-                      _stat('${TraktHistory.watchedShowsCount}', 'مسلسل شاهدته'),
-                      _stat('${TraktHistory.watchedEpisodesCount}', 'حلقة شاهدتها'),
+                      _stat('${TraktHistory.watchedMoviesCount}', 'فيلم شاهدته', onTap: () => _openWatched(0)),
+                      _stat('${TraktHistory.watchedShowsCount}', 'مسلسل شاهدته', onTap: () => _openWatched(1)),
+                      _stat('${TraktHistory.watchedEpisodesCount}', 'حلقة شاهدتها', onTap: () => _openWatched(1)),
                     ],
                     _stat('${WatchlistStore.rawEntries().length}', 'بقائمتي'),
                   ],
