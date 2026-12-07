@@ -310,7 +310,9 @@ class TraktHistory {
       if (k.startsWith('imdb:')) i++;
       if (k.startsWith('tmdb:')) t++;
     });
-    return i > t ? i : t;
+    final fromEps = i > t ? i : t;
+    final fromList = TraktProgress.showsCount;
+    return fromEps > fromList ? fromEps : fromList;
   }
 
   /// عدد الحلقات اللي شفتها (نفس فكرة المفتاحين)
@@ -548,6 +550,7 @@ class TraktHistory {
     if (id == null) return;
     final j = await Trakt.get('/shows/$id/progress/watched');
     if (j is! Map) return;
+    await TraktProgress.applyProgress(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''), j: j);
 
     final tags = <String>{};
     for (final s in (j['seasons'] as List? ?? const [])) {

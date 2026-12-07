@@ -186,6 +186,37 @@ class TraktProgress {
 
   // ───────────── الاستعلام ─────────────
 
+  /// عدد المسلسلات اللي شفت منها شي (من قائمة Trakt نفسها، ما يحتاج تدخل كل مسلسل)
+  static int get showsCount {
+    _ensure();
+    return _shows!.length;
+  }
+
+  /// يحدّث تقدّم مسلسل واحد من رد /shows/{id}/progress/watched اللي جبناه (مثلاً من صفحة المسلسل)
+  static Future<void> applyProgress({String? imdb, int? tmdb, required Map j}) async {
+    final r = _find(imdb: imdb, tmdb: tmdb);
+    if (r == null) return;
+    final next = j['next_episode'];
+    int? s, e;
+    var title = '';
+    if (next is Map) {
+      s = (next['season'] as num?)?.toInt();
+      e = (next['number'] as num?)?.toInt();
+      title = (next['title'] ?? '').toString();
+    }
+    _prog![r.traktId] = ShowProgress(
+      fetched: DateTime.now().millisecondsSinceEpoch,
+      aired: (j['aired'] as num?)?.toInt() ?? 0,
+      completed: (j['completed'] as num?)?.toInt() ?? 0,
+      nextSeason: s,
+      nextEpisode: e,
+      nextTitle: title,
+      lastWatched: r.lastWatched,
+    );
+    await _save();
+    version.value++;
+  }
+
   static TraktShowRef? _find({String? imdb, int? tmdb}) {
     _ensure();
     for (final r in _shows!) {
@@ -271,9 +302,13 @@ class TraktProgress {
     final now = DateTime.now().millisecondsSinceEpoch;
     final shows = List<TraktShowRef>.of(_shows!);
     final first = [for (final r in shows.take(_priority)) if (_isStale(r, now)) r];
-    final rest = [for (final r in shows.skip(_priority)) if (_isStale(r, now)) r].take(_backgroundCap).toList();
+    final rest = [for (final r in shows.skip(_priority)) if (_isStale(r, now)) r].toList();
     if (first.isNotEmpty && !await _fetchAll(first)) return;
-    if (rest.isNotEmpty) await _fetchAll(rest);
+    // الباقي على دفعات حتى تطلع علامة ✓ على كل مسلسل خلّصته بدون ما تدخل عليه
+    for (var i = 0; i < rest.length; i += _backgroundCap) {
+      if (!Trakt.loggedIn) return;
+      if (!await _fetchAll(rest.skip(i).take(_backgroundCap).toList())) return;
+    }
   }
 
   /// يرجع false إذا وقفنا بنص الطريق (حدّ Trakt أو انتهت الجلسة)
