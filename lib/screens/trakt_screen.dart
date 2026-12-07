@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/account.dart';
+import '../core/episode_alerts.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
@@ -82,6 +83,7 @@ class _TraktScreenState extends State<TraktScreen> {
   Future<void> _logout() async {
     await Trakt.logout();
     TraktHistory.reset(); // نمسح كاش المشاهدة الخاص بالحساب
+    EpisodeAlerts.disable(); // نلغي إشعارات الحلقات المجدولة لهذا الحساب
     TraktRatings.reset();
     await TraktManage.setTraktOnly(false);
     if (mounted) {

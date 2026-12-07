@@ -3,6 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import '../core/account.dart';
+import '../core/episode_alerts.dart';
 import '../core/addon_store.dart';
 import '../core/settings_store.dart';
 import '../core/updater.dart';
@@ -134,6 +135,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void _openWatched(int tab) =>
       Navigator.push(context, MaterialPageRoute(builder: (_) => WatchedScreen(initialTab: tab)));
 
+  Future<void> _toggleAlerts(bool v) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await SettingsStore.setEpisodeAlerts(v);
+    if (mounted) setState(() {});
+    if (!v) {
+      await EpisodeAlerts.disable();
+      return;
+    }
+    final ok = await EpisodeAlerts.enable();
+    if (!ok) {
+      await SettingsStore.setEpisodeAlerts(false);
+      if (mounted) setState(() {});
+      messenger.showSnackBar(const SnackBar(content: Text('ما اشتغل: اسمح للتطبيق بالإشعارات')));
+    } else {
+      messenger.showSnackBar(const SnackBar(content: Text('تمام، راح أنبّهك لما تنزل حلقة جديدة')));
+    }
+  }
+
   Future<void> _openTrakt() async {
     await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
     if (mounted) setState(() {});
@@ -205,6 +224,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   : 'اربط حسابك لمزامنة قائمتي وقوائمك وما شاهدته'),
               trailing: const Icon(Icons.chevron_left),
               onTap: _openTrakt,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: SwitchListTile(
+              secondary: const Icon(Icons.notifications_active_outlined),
+              title: const Text('تنبيه الحلقات الجديدة'),
+              subtitle: Text(Trakt.loggedIn
+                  ? 'إشعار لما تنزل حلقة جديدة من مسلسلاتك على Trakt'
+                  : 'يحتاج ربط حساب Trakt'),
+              value: Trakt.loggedIn && SettingsStore.episodeAlerts,
+              onChanged: Trakt.loggedIn ? _toggleAlerts : null,
             ),
           ),
           const SizedBox(height: 8),
