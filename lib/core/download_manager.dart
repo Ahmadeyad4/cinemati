@@ -557,6 +557,8 @@ class DownloadManager extends ChangeNotifier {
   }
 
   int _lastSave = 0;
+  // مرات قراءة "100%" المشكوك فيها (بدون مصادر وبدون سرعة وبعد تقدم منخفض)
+  final Map<String, int> _suspect = {};
 
   void _tick() {
     var changed = false;
@@ -620,7 +622,23 @@ class DownloadManager extends ChangeNotifier {
       r.etaSec = fr > 0 ? ((1 - s.progress) / fr).round() : null;
       // بعد تبديل الملف داخل نفس التورنت (حزمة موسم) قد تبقى قراءة "مكتمل" قديمة لثواني
       final settled = now.difference(_selectedAt[r.id] ?? now).inSeconds >= 5;
-      final stale = !settled && s.progress >= 0.999;
+      var stale = !settled && s.progress >= 0.999;
+      // قفزة مفاجئة إلى 100% بدون أي مصدر ولا سرعة وبعد تقدم منخفض = قراءة وهمية من المحرك
+      // (مثلاً لما كل ملفات التورنت أولويتها صفر فيحسبها المحرك "مكتمل"). ما نصدّقها ولا نكمّل التنزيل بيها.
+      // بعد ~30 ثانية (15 قراءة) نصدّق المحرك: يمكن التورنت كان مكتمل فعلاً من جلسة سابقة
+      final c0 = _suspect[r.id] ?? 0;
+      final bogus100 = s.progress >= 0.999 && s.peers == 0 && (s.rate ?? 0) <= 0 && r.progress < 0.9 && c0 < 15;
+      if (bogus100) {
+        stale = true;
+        final c = c0 + 1;
+        _suspect[r.id] = c;
+        // بعد ~10 ثواني نعيد اختيار الملف (يعيد ضبط الأولويات) مرة وحدة
+        if (c == 5) {
+          _selected.remove(r.id);
+        }
+      } else {
+        _suspect.remove(r.id);
+      }
       // بعد إعادة التشغيل المحرك يفحص الملفات الموجودة أولاً ويعطي 0% مؤقتاً: نبقي التقدم المحفوظ ولا ننزل عنه
       final restoring = now.difference(_launchedAt[r.id] ?? now) < const Duration(minutes: 3) &&
           r.progress < 0.99 &&
