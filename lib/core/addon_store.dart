@@ -11,15 +11,31 @@ class AddonStore {
 
   static List<String> get urls => List<String>.from(_box.get('urls', defaultValue: <String>[]));
 
-  static Future<void> add(String url) async {
+  static Future<void> add(String url, {String? name}) async {
     final list = urls;
     if (!list.contains(url)) list.add(url);
     await _box.put('urls', list);
+    if (name != null && name.isNotEmpty) await setName(url, name);
   }
 
   static Future<void> remove(String url) async {
     final list = urls..remove(url);
     await _box.put('urls', list);
+    final n = names..remove(url);
+    await _box.put('names', n);
+  }
+
+  /// أسماء الإضافات المثبّتة (الرابط -> الاسم) حتى تظهر بالقائمة
+  static Map<String, String> get names => {
+        for (final e in ((_box.get('names', defaultValue: <dynamic, dynamic>{}) as Map).entries))
+          e.key.toString(): e.value.toString()
+      };
+
+  static String? nameOf(String url) => names[url];
+
+  static Future<void> setName(String url, String name) async {
+    final n = names..[url] = name;
+    await _box.put('names', n);
   }
 
   /// دفتر الإضافات: روابط يحفظها المستخدم بنفسه مع اسم وملاحظة
