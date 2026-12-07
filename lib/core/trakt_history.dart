@@ -179,6 +179,18 @@ class TraktHistory {
     version.value++;
   }
 
+  static bool _progressQueued = false;
+
+  /// بعد ما نعلّم حلقات: نجدّد تقدّم المسلسل من Trakt (يحدد هل خلّصته) بعد مهلة قصيرة حتى يوصل التغيير له
+  static void _scheduleProgressRefresh() {
+    if (_progressQueued || !Trakt.loggedIn) return;
+    _progressQueued = true;
+    Future.delayed(const Duration(seconds: 3), () {
+      _progressQueued = false;
+      TraktProgress.refreshStale().catchError((_) {});
+    });
+  }
+
   static bool _refreshQueued = false;
 
   static void _scheduleWatchedRefresh() {
@@ -266,7 +278,10 @@ class TraktHistory {
     try {
       final res = await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
       // Trakt استلم التغيير: نبطّل أي تقدّم انجلب قبل ما يوصل
-      if (type == 'series') TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      if (type == 'series') {
+        TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+        _scheduleProgressRefresh();
+      }
       if (watched && _added(res, type == 'series') == 0) {
         markLocal(type: type, imdb: imdb, tmdb: tmdb, season: season, episode: episode, watched: false);
         _forgetRecent(type, keys, tags);
@@ -374,6 +389,7 @@ class TraktHistory {
     try {
       final res = await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
       TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      _scheduleProgressRefresh();
       final added = watched ? _added(res, true) : null;
       if (added != null && added < episodes.length) {
         if (added == 0) {
@@ -514,6 +530,7 @@ class TraktHistory {
     await _saveWatched();
     await TraktProgress.setShows(refs);
     version.value++;
+    _scheduleProgressRefresh(); // مسلسل جديد دخل القائمة: نجلب تقدّمه حتى تطلع علامته
   }
 
   /// التقدّم الموقوف على أجهزة ثانية: videoId → نسبة
