@@ -8,6 +8,7 @@ import '../core/trakt_history.dart';
 import '../core/trakt_manage.dart';
 import '../core/trakt_ratings.dart';
 import '../core/trakt_sync.dart';
+import '../widgets/poster_metrics.dart';
 import '../widgets/poster_row.dart';
 
 /// ربط الحساب مع Trakt: تسجيل دخول، مزامنة قائمتي، إدارة القوائم المخصصة
@@ -614,24 +615,50 @@ class _TraktListScreenState extends State<TraktListScreen> {
     if (all.isEmpty) return const Center(child: Text('القائمة فارغة'));
     final shown = _hide ? [for (final e in all) if (!TraktHistory.isEntryWatched(e.key)) e] : all;
     final hidden = all.length - shown.length;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        if (_edit)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: Text('اضغط ✕ على أي عنصر لحذفه من القائمة', style: TextStyle(color: Colors.white54)),
+    // شبكة بعرض الشاشة كاملاً (نفس شاشة المكتبة): كانت Wrap بعرض المحتوى فقط فتطلع البوسترات مزاحة وتترك فراغ جنب الشاشة
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              if (_edit)
+                const Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text('اضغط ✕ على أي عنصر لحذفه من القائمة', style: TextStyle(color: Colors.white54)),
+                ),
+              if (hidden > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: Text('أُخفي $hidden عنصر شفته', style: const TextStyle(color: Colors.white54)),
+                ),
+            ]),
           ),
-        if (hidden > 0)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: Text('أُخفي $hidden عنصر شفته', style: const TextStyle(color: Colors.white54)),
-          ),
+        ),
         if (shown.isEmpty)
-          const Padding(padding: EdgeInsets.all(24), child: Center(child: Text('كل عناصر القائمة شفتها')))
+          const SliverToBoxAdapter(
+            child: Padding(padding: EdgeInsets.all(24), child: Center(child: Text('كل عناصر القائمة شفتها'))),
+          )
         else
-          Wrap(spacing: 12, runSpacing: 16, children: [for (final e in shown) _card(e)]),
-      ]),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: posterWidth(context) + 16,
+                mainAxisExtent: posterHeight(context) + 56,
+                crossAxisSpacing: 12,
+                mainAxisSpacing: 12,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (_, i) => Align(
+                  alignment: AlignmentDirectional.topStart,
+                  child: _card(shown[i]),
+                ),
+                childCount: shown.length,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
