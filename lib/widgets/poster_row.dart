@@ -131,10 +131,10 @@ class PosterCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  // ✓ للفيلم اللي شفته (من Trakt)
-                  ValueListenableBuilder<int>(
-                    valueListenable: TraktHistory.version,
-                    builder: (_, __, ___) => TraktHistory.isMovieWatched(item)
+                  // ✓ للفيلم اللي شفته أو المسلسل اللي خلّصته (من Trakt)
+                  AnimatedBuilder(
+                    animation: Listenable.merge([TraktHistory.version, TraktProgress.version]),
+                    builder: (_, __) => TraktHistory.isItemWatched(item)
                         ? PositionedDirectional(
                             top: 6,
                             end: 6,
