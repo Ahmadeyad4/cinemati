@@ -139,6 +139,36 @@ jobs:
           fi
           grep -n -i 'foreground' "$f"
 
+      # تنبيه الحلقات الجديدة: الإشعارات المجدولة تحتاج مستقبِلات المكتبة (وتنرجع بعد إعادة تشغيل الجهاز)
+      - name: Scheduled notification receivers
+        run: |
+          f=android/app/src/main/AndroidManifest.xml
+          if ! grep -q 'ScheduledNotificationReceiver' "$f"; then
+            python3 - "$f" <<'PY'
+          import sys
+          f = sys.argv[1]
+          s = open(f, encoding="utf-8").read()
+          perm = """
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              """
+          rec = """
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/>
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+              """
+          s = s.replace("<application", perm + "<application", 1)
+          s = s.replace("</application>", rec + "</application>", 1)
+          open(f, "w", encoding="utf-8").write(s)
+          PY
+          fi
+          grep -n -i 'ScheduledNotification\|BOOT_COMPLETED' "$f"
+
       # حفظ الأفلام بمجلد Download العام (media_store_plus): أندرويد 9 وأقل يحتاج صلاحية الكتابة
       - name: Storage permission for export
         run: |
