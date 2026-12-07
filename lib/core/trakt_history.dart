@@ -471,8 +471,8 @@ class TraktHistory {
 
   /// يبدّل الكاش بالكامل بما عند Trakt (الأفلام والحلقات المشاهدة)
   static Future<void> refreshWatched() async {
-    final movies = await Trakt.get('/sync/watched/movies') as List? ?? const [];
-    final shows = await Trakt.get('/sync/watched/shows') as List? ?? const [];
+    final movies = await Trakt.getAll('/sync/watched/movies');
+    final shows = await Trakt.getAll('/sync/watched/shows', limit: 200);
 
     final ms = <String>{};
     for (final x in movies) {

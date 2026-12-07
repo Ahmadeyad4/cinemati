@@ -87,7 +87,7 @@ class TraktRatings {
     final out = <String, int>{};
     for (final kind in const ['movies', 'shows']) {
       final type = kind == 'shows' ? 'series' : 'movie';
-      final data = await Trakt.get('/sync/ratings/$kind') as List? ?? const [];
+      final data = await Trakt.getAll('/sync/ratings/$kind');
       for (final x in data) {
         if (x is! Map) continue;
         final r = (x['rating'] as num?)?.toInt();

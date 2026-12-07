@@ -351,6 +351,34 @@ class Trakt {
   static Future<dynamic> put(String path, Object body) => _api('PUT', path, body: body);
   static Future<dynamic> delete(String path) => _api('DELETE', path);
 
+  /// يسحب قائمة كاملة من Trakt صفحة صفحة. Trakt يرجّع عدد الصفحات بالهيدر
+  /// (X-Pagination-Page-Count)، فنكمل لين آخر صفحة بدل ما نكتفي بأول 100.
+  /// إذا الرد بدون ترقيم (الهيدر مو موجود) يرجع كما هو.
+  static Future<List<dynamic>> getAll(String path, {int limit = 500}) async {
+    if (!loggedIn) throw TraktException('غير مسجّل دخول');
+    await _refreshIfNeeded();
+    final out = <dynamic>[];
+    var page = 1;
+    var pages = 1;
+    do {
+      final sep = path.contains('?') ? '&' : '?';
+      final r = await _send('GET', '$path${sep}page=$page&limit=$limit');
+      if (r.statusCode == 401) {
+        await TraktStore.clear();
+        throw TraktException('انتهت جلسة Trakt، سجّل الدخول مرة ثانية');
+      }
+      if (r.statusCode == 420 || r.statusCode == 429) throw TraktException('حدّ Trakt: انتظر قليلاً وجرّب');
+      if (r.statusCode < 200 || r.statusCode >= 300) throw TraktException('Trakt ${r.statusCode}');
+      if (r.body.isNotEmpty) {
+        final j = jsonDecode(utf8.decode(r.bodyBytes));
+        if (j is List) out.addAll(j);
+      }
+      pages = int.tryParse(r.headers['x-pagination-page-count'] ?? '') ?? 1;
+      page++;
+    } while (page <= pages && page <= 200);
+    return out;
+  }
+
   // ───────────── مساعدات المعرّفات ─────────────
 
   static Map<String, dynamic>? _ids(MetaItem i) {
@@ -403,7 +431,7 @@ class Trakt {
 
   // ───────────── المفضلة (Watchlist) ─────────────
 
-  static Future<List<TraktEntry>> watchlist() async => _entries(await _api('GET', '/sync/watchlist?extended=min'));
+  static Future<List<TraktEntry>> watchlist() async => _entries(await getAll('/sync/watchlist?extended=min'));
 
   static Future<void> addAllToWatchlist(Iterable<MetaItem> items) async {
     final b = _body(items);
