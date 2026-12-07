@@ -48,6 +48,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
   List<SeasonInfo> _seasons = [];
   int? _season;
   Future<List<Episode>>? _episodes;
+  List<Episode> _curEps = const []; // حلقات الموسم المعروض (لـ "علّم لحد هنا")
   Future<List<CastMember>>? _cast;
   Future<MovieCollection?>? _collection;
   Future<List<MetaItem>>? _similar;
@@ -183,6 +184,31 @@ class _DetailsScreenState extends State<DetailsScreen> {
       season: eps.first.season,
       episodes: [for (final e in eps) e.number],
       watched: target,
+    );
+  }
+
+  /// ضغطة مطوّلة على حلقة: علّم من أول الموسم لحد هذي الحلقة كمشاهَدة
+  Future<void> _markUpTo(_Ids ids, Episode ep) async {
+    final upTo = [for (final e in _curEps) if (e.number <= ep.number) e.number];
+    if (upTo.isEmpty) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('علّم لحد هنا؟'),
+        content: Text('راح تتعلّم ${upTo.length} حلقة (من أول الموسم ${ep.season} لحد الحلقة ${ep.number}) كمشاهَدة وتنرسل لـ Trakt.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تأكيد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await TraktHistory.setSeasonWatched(
+      imdb: ids.imdb,
+      tmdb: ids.tmdb,
+      season: ep.season,
+      episodes: upTo,
+      watched: true,
     );
   }
 
@@ -581,6 +607,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _openEpisode(ids, ep),
+          onLongPress: Trakt.loggedIn ? () => _markUpTo(ids, ep) : null,
           child: Padding(
             padding: const EdgeInsets.all(8),
             child: Row(
@@ -723,6 +750,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             }
             if (s.hasError) return Padding(padding: const EdgeInsets.all(16), child: Text('تعذر التحميل: ${s.error}'));
             final eps = s.data ?? const <Episode>[];
+            _curEps = eps;
             return Column(
               children: [
                 if (eps.isNotEmpty)
