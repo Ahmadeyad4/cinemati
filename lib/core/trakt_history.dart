@@ -323,7 +323,9 @@ class TraktHistory {
       if (k.startsWith('imdb:')) i += v.length;
       if (k.startsWith('tmdb:')) t += v.length;
     });
-    return i > t ? i : t;
+    final fromEps = i > t ? i : t;
+    final fromProg = TraktProgress.completedEpisodes;
+    return fromEps > fromProg ? fromEps : fromProg;
   }
 
   /// علّم كل حلقات الموسم مشاهَدة / ألغِ العلامة عنها كلها بطلب واحد لـ Trakt.
@@ -496,9 +498,11 @@ class TraktHistory {
           if (en != null) tags.add('$sn:$en');
         }
       }
-      if (tags.isEmpty) continue;
-      if (ids['imdb'] is String) es['imdb:${ids['imdb']}'] = tags;
-      if (_int(ids['tmdb']) != null) es['tmdb:${_int(ids['tmdb'])}'] = tags;
+      // رد Trakt ممكن يجي بدون حلقات: المسلسل يبقى بالقائمة والتقدّم ينجلب لاحقاً
+      if (tags.isNotEmpty) {
+        if (ids['imdb'] is String) es['imdb:${ids['imdb']}'] = tags;
+        if (_int(ids['tmdb']) != null) es['tmdb:${_int(ids['tmdb'])}'] = tags;
+      }
       final traktId = _int(ids['trakt']);
       if (traktId != null) {
         final show = x['show'] as Map;

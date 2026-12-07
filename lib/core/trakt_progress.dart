@@ -192,6 +192,16 @@ class TraktProgress {
     return _shows!.length;
   }
 
+  /// مجموع الحلقات المشاهَدة حسب تقدّم المسلسلات (احتياط إذا رد القائمة جا بدون حلقات)
+  static int get completedEpisodes {
+    _ensure();
+    var n = 0;
+    for (final p in _prog!.values) {
+      n += p.completed;
+    }
+    return n;
+  }
+
   /// يحدّث تقدّم مسلسل واحد من رد /shows/{id}/progress/watched اللي جبناه (مثلاً من صفحة المسلسل)
   static Future<void> applyProgress({String? imdb, int? tmdb, required Map j}) async {
     final r = _find(imdb: imdb, tmdb: tmdb);
@@ -232,6 +242,16 @@ class TraktProgress {
     final r = _find(imdb: imdb, tmdb: tmdb);
     if (r == null) return false;
     return _prog![r.traktId]?.isDone ?? false;
+  }
+
+  /// تقدّم مسلسل من الكاش (null إذا ما انجلب بعد)
+  static ShowProgress? progressOf(MetaItem m) {
+    if (m.type != 'series' || !Trakt.loggedIn) return null;
+    final r = _find(
+      imdb: m.id.startsWith('tt') ? m.id : null,
+      tmdb: m.isTmdb ? int.tryParse(m.id) : null,
+    );
+    return r == null ? null : _prog![r.traktId];
   }
 
   static bool isSeriesCompleted(MetaItem m) {
