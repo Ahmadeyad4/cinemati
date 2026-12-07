@@ -1,0 +1,504 @@
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'models.dart';
+import 'trakt.dart';
+import 'trakt_progress.dart';
+
+/// سجل المشاهدة مع Trakt:
+/// • كاش محلي لما شفته (أفلام + حلقات) حتى تطلع علامة ✓ فوراً وبدون إنترنت
+/// • طابور إرسال: إذا فشل الإرسال (أوفلاين) يتعاد لاحقاً
+/// • تقدّم المشاهدة اللي وقّفته على جهاز ثاني (/sync/playback)
+class TraktHistory {
+  /// يزيد كل ما تغيّر الكاش، حتى الواجهات تعيد الرسم
+  static final ValueNotifier<int> version = ValueNotifier<int>(0);
+
+  static const _kMovies = 'hMovies';
+  static const _kEps = 'hEps';
+  static const _kRemote = 'hRemote';
+  static const _kPending = 'hPending';
+
+  static Set<String>? _movies; // 'tmdb:123' و 'imdb:tt123'
+  static Map<String, Set<String>>? _eps; // مفتاح المسلسل → {'1:2', '1:3'}
+  static Map<String, double>? _remote; // videoId → نسبة 0..1
+
+  static bool _syncing = false;
+
+  // ───────────── التحميل والحفظ ─────────────
+
+  static void _ensure() {
+    if (_movies != null) return;
+    _movies = {};
+    _eps = {};
+    _remote = {};
+    try {
+      final m = TraktStore.getRaw(_kMovies);
+      if (m.isNotEmpty) _movies!.addAll((jsonDecode(m) as List).cast<String>());
+      final e = TraktStore.getRaw(_kEps);
+      if (e.isNotEmpty) {
+        (jsonDecode(e) as Map).forEach((k, v) => _eps![k as String] = (v as List).cast<String>().toSet());
+      }
+      final r = TraktStore.getRaw(_kRemote);
+      if (r.isNotEmpty) {
+        (jsonDecode(r) as Map).forEach((k, v) => _remote![k as String] = (v as num).toDouble());
+      }
+    } catch (_) {
+      // كاش تالف: نبدأ فاضي والمزامنة القادمة تعيد بناءه
+      _movies = {};
+      _eps = {};
+      _remote = {};
+    }
+  }
+
+  static Future<void> _saveWatched() async {
+    await TraktStore.putRaw(_kMovies, jsonEncode(_movies!.toList()));
+    await TraktStore.putRaw(_kEps, jsonEncode({for (final e in _eps!.entries) e.key: e.value.toList()}));
+  }
+
+  static Future<void> _saveRemote() => TraktStore.putRaw(_kRemote, jsonEncode(_remote));
+
+  /// عند تسجيل الخروج
+  static void reset() {
+    _movies = null;
+    _eps = null;
+    _remote = null;
+    TraktProgress.reset();
+    version.value++;
+  }
+
+  // ───────────── الاستعلام (للواجهة) ─────────────
+
+  static List<String> _movieKeys(MetaItem m) {
+    if (m.isTmdb) return ['tmdb:${m.id}'];
+    return m.id.startsWith('tt') ? ['imdb:${m.id}'] : const [];
+  }
+
+  static bool isMovieWatched(MetaItem m) {
+    if (!Trakt.loggedIn || m.type != 'movie') return false;
+    _ensure();
+    return _movieKeys(m).any(_movies!.contains);
+  }
+
+  /// فيلم شفته، أو مسلسل خلّصت كل حلقاته المعروضة
+  static bool isItemWatched(MetaItem m) => m.type == 'series' ? TraktProgress.isSeriesCompleted(m) : isMovieWatched(m);
+
+  /// نفس isItemWatched بس لعنصر راجع من Trakt مباشرة (قبل جلب بياناته من TMDB)
+  static bool isEntryWatched(TraktEntry e) {
+    if (!Trakt.loggedIn) return false;
+    if (e.type == 'series') return TraktProgress.isCompleted(imdb: e.imdb, tmdb: e.tmdb);
+    _ensure();
+    return (e.tmdb != null && _movies!.contains('tmdb:${e.tmdb}')) ||
+        (e.imdb != null && _movies!.contains('imdb:${e.imdb}'));
+  }
+
+  static bool isEpisodeWatched({String? imdb, String? tmdb, required int season, required int episode}) {
+    if (!Trakt.loggedIn) return false;
+    _ensure();
+    final tag = '$season:$episode';
+    if (imdb != null && (_eps!['imdb:$imdb']?.contains(tag) ?? false)) return true;
+    if (tmdb != null && (_eps!['tmdb:$tmdb']?.contains(tag) ?? false)) return true;
+    return false;
+  }
+
+  /// نسبة المشاهدة اللي وقّفتها على جهاز ثاني (null إذا ما كو)
+  static double? remoteFraction(String videoId) {
+    if (!Trakt.loggedIn) return null;
+    _ensure();
+    return _remote![videoId];
+  }
+
+  /// نستخدمها مرة وحدة: بعدها التقدّم المحلي هو اللي يمشي
+  static void dropRemote(String videoId) {
+    if (_remote == null || _remote!.remove(videoId) == null) return;
+    _saveRemote();
+  }
+
+  // ───────────── التعديل المحلي ─────────────
+
+  static void markLocal({
+    required String type,
+    String? imdb,
+    String? tmdb,
+    int? season,
+    int? episode,
+    required bool watched,
+  }) {
+    _ensure();
+    final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
+    if (type == 'series') {
+      if (season == null || episode == null) return;
+      final tag = '$season:$episode';
+      for (final k in keys) {
+        final set = _eps!.putIfAbsent(k, () => <String>{});
+        watched ? set.add(tag) : set.remove(tag);
+      }
+    } else {
+      for (final k in keys) {
+        watched ? _movies!.add(k) : _movies!.remove(k);
+      }
+    }
+    _saveWatched();
+    if (type == 'series') {
+      // تقدّم المسلسل (الحلقة التالية) صار قديم. إذا مسلسل جديد عليك نسحب القائمة من Trakt بعد شوي.
+      final found = TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+      if (!found) _scheduleWatchedRefresh();
+    }
+    version.value++;
+  }
+
+  static bool _refreshQueued = false;
+
+  static void _scheduleWatchedRefresh() {
+    if (_refreshQueued || !Trakt.loggedIn) return;
+    _refreshQueued = true;
+    Future.delayed(const Duration(seconds: 4), () {
+      _refreshQueued = false;
+      refreshWatched().catchError((_) {});
+    });
+  }
+
+  // ───────────── الإرسال لـ Trakt ─────────────
+
+  static Map<String, dynamic>? _body({
+    required String type,
+    String? imdb,
+    String? tmdb,
+    int? season,
+    int? episode,
+    String? watchedAt,
+  }) {
+    Map<String, dynamic>? ids;
+    if (imdb != null) {
+      ids = {'imdb': imdb};
+    } else if (tmdb != null && int.tryParse(tmdb) != null) {
+      ids = {'tmdb': int.parse(tmdb)};
+    }
+    if (ids == null) return null;
+    if (type == 'series') {
+      if (season == null || episode == null) return null;
+      return {
+        'shows': [
+          {
+            'ids': ids,
+            'seasons': [
+              {
+                'number': season,
+                'episodes': [
+                  {'number': episode, if (watchedAt != null) 'watched_at': watchedAt},
+                ],
+              },
+            ],
+          },
+        ],
+      };
+    }
+    return {
+      'movies': [
+        {'ids': ids, if (watchedAt != null) 'watched_at': watchedAt},
+      ],
+    };
+  }
+
+  /// علّم مشاهَد / ألغِ العلامة. الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
+  static Future<void> setWatched({
+    required String type,
+    String? imdb,
+    String? tmdb,
+    int? season,
+    int? episode,
+    required bool watched,
+  }) async {
+    if (!Trakt.loggedIn) return;
+    markLocal(type: type, imdb: imdb, tmdb: tmdb, season: season, episode: episode, watched: watched);
+    final body = _body(
+      type: type,
+      imdb: imdb,
+      tmdb: tmdb,
+      season: season,
+      episode: episode,
+      watchedAt: watched ? DateTime.now().toUtc().toIso8601String() : null,
+    );
+    if (body == null) return;
+    try {
+      await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      // Trakt استلم التغيير: نبطّل أي تقدّم انجلب قبل ما يوصل
+      if (type == 'series') TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+    } catch (_) {
+      await _enqueue(watched, body);
+    }
+  }
+
+  /// علّم كل حلقات الموسم مشاهَدة / ألغِ العلامة عنها كلها بطلب واحد لـ Trakt.
+  /// الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
+  static Future<void> setSeasonWatched({
+    String? imdb,
+    String? tmdb,
+    required int season,
+    required List<int> episodes,
+    required bool watched,
+  }) async {
+    if (!Trakt.loggedIn || episodes.isEmpty) return;
+    _ensure();
+    final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
+    for (final k in keys) {
+      final set = _eps!.putIfAbsent(k, () => <String>{});
+      for (final n in episodes) {
+        watched ? set.add('$season:$n') : set.remove('$season:$n');
+      }
+    }
+    _saveWatched();
+    final found = TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+    if (!found) _scheduleWatchedRefresh();
+    version.value++;
+
+    Map<String, dynamic>? ids;
+    if (imdb != null) {
+      ids = {'imdb': imdb};
+    } else if (tmdb != null && int.tryParse(tmdb) != null) {
+      ids = {'tmdb': int.parse(tmdb)};
+    }
+    if (ids == null) return;
+    final at = DateTime.now().toUtc().toIso8601String();
+    final body = {
+      'shows': [
+        {
+          'ids': ids,
+          'seasons': [
+            {
+              'number': season,
+              'episodes': [
+                for (final n in episodes) {'number': n, if (watched) 'watched_at': at},
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    try {
+      await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+    } catch (_) {
+      await _enqueue(watched, body);
+    }
+  }
+
+  /// من videoId (tt123 أو tt123:1:2) مثل ما يستعمله المشغّل
+  static Future<void> setWatchedByVideoId(String videoId, String type, bool watched) {
+    final p = videoId.split(':');
+    if (!p.first.startsWith('tt')) return Future.value();
+    return setWatched(
+      type: type,
+      imdb: p.first,
+      season: p.length >= 3 ? int.tryParse(p[1]) : null,
+      episode: p.length >= 3 ? int.tryParse(p[2]) : null,
+      watched: watched,
+    );
+  }
+
+  static List<Map> _readPending() {
+    try {
+      final raw = TraktStore.getRaw(_kPending);
+      if (raw.isEmpty) return [];
+      return (jsonDecode(raw) as List).cast<Map>();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> _enqueue(bool add, Map body) async {
+    final list = _readPending()..add({'a': add ? 'add' : 'rm', 'b': body});
+    await TraktStore.putRaw(_kPending, jsonEncode(list));
+  }
+
+  /// يعيد إرسال اللي فشل سابقاً. الطلبات الغلط (4xx) تنحذف حتى ما تعلّق الطابور.
+  static Future<void> flushPending() async {
+    final list = _readPending();
+    if (list.isEmpty) return;
+    final rest = <Map>[];
+    for (var i = 0; i < list.length; i++) {
+      try {
+        await Trakt.post(list[i]['a'] == 'add' ? '/sync/history' : '/sync/history/remove', list[i]['b'] as Object);
+      } catch (e) {
+        if (RegExp(r'Trakt (400|404|409|422)').hasMatch('$e')) continue; // طلب غلط: نتجاهله
+        rest.addAll(list.sublist(i));
+        break;
+      }
+    }
+    await TraktStore.putRaw(_kPending, jsonEncode(rest));
+  }
+
+  // ───────────── السحب من Trakt ─────────────
+
+  /// يرجع كل المزامنة: الطابور، ثم المشاهد، ثم التقدّم من الأجهزة الثانية
+  static Future<void> sync() async {
+    if (!Trakt.loggedIn || _syncing) return;
+    _syncing = true;
+    try {
+      await flushPending();
+      await refreshWatched();
+      await refreshPlayback();
+      TraktProgress.refreshStale().catchError((_) {}); // الحلقة التالية: بالخلفية
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  static int? _int(dynamic v) => v is num ? v.toInt() : null;
+
+  /// يبدّل الكاش بالكامل بما عند Trakt (الأفلام والحلقات المشاهدة)
+  static Future<void> refreshWatched() async {
+    final movies = await Trakt.get('/sync/watched/movies') as List? ?? const [];
+    final shows = await Trakt.get('/sync/watched/shows') as List? ?? const [];
+
+    final ms = <String>{};
+    for (final x in movies) {
+      final ids = ((x as Map)['movie'] as Map?)?['ids'] as Map? ?? const {};
+      if (ids['imdb'] is String) ms.add('imdb:${ids['imdb']}');
+      if (_int(ids['tmdb']) != null) ms.add('tmdb:${_int(ids['tmdb'])}');
+    }
+
+    final es = <String, Set<String>>{};
+    final refs = <TraktShowRef>[];
+    for (final x in shows) {
+      final ids = ((x as Map)['show'] as Map?)?['ids'] as Map? ?? const {};
+      final tags = <String>{};
+      for (final s in (x['seasons'] as List? ?? const [])) {
+        final sn = _int((s as Map)['number']);
+        if (sn == null || sn == 0) continue; // الحلقات الخاصة (موسم 0) نتجاهلها
+        for (final e in (s['episodes'] as List? ?? const [])) {
+          final en = _int((e as Map)['number']);
+          if (en != null) tags.add('$sn:$en');
+        }
+      }
+      if (tags.isEmpty) continue;
+      if (ids['imdb'] is String) es['imdb:${ids['imdb']}'] = tags;
+      if (_int(ids['tmdb']) != null) es['tmdb:${_int(ids['tmdb'])}'] = tags;
+      final traktId = _int(ids['trakt']);
+      if (traktId != null) {
+        final show = x['show'] as Map;
+        refs.add(TraktShowRef(
+          traktId,
+          (show['title'] ?? '').toString(),
+          _int(show['year']),
+          ids['imdb'] as String?,
+          _int(ids['tmdb']),
+          DateTime.tryParse('${x['last_watched_at'] ?? ''}')?.millisecondsSinceEpoch ?? 0,
+        ));
+      }
+    }
+
+    _ensure();
+    _movies = ms;
+    _eps = es;
+    await _saveWatched();
+    await TraktProgress.setShows(refs);
+    version.value++;
+  }
+
+  /// التقدّم الموقوف على أجهزة ثانية: videoId → نسبة
+  static Future<void> refreshPlayback() async {
+    final data = await Trakt.get('/sync/playback') as List? ?? const [];
+    final out = <String, double>{};
+    for (final x in data) {
+      if (x is! Map) continue;
+      final p = (x['progress'] as num?)?.toDouble() ?? 0;
+      if (p < 2 || p >= 90) continue; // بالبداية أو شبه خلّص: ما يستاهل
+      final t = x['type'];
+      if (t == 'movie') {
+        final imdb = (((x['movie'] as Map?)?['ids']) as Map?)?['imdb'];
+        if (imdb is String) out[imdb] = p / 100;
+      } else if (t == 'episode') {
+        final imdb = (((x['show'] as Map?)?['ids']) as Map?)?['imdb'];
+        final ep = x['episode'] as Map?;
+        final s = _int(ep?['season']);
+        final n = _int(ep?['number']);
+        if (imdb is String && s != null && n != null) out['$imdb:$s:$n'] = p / 100;
+      }
+    }
+    _ensure();
+    _remote = out;
+    await _saveRemote();
+  }
+}
+
+/// يرسل حالة التشغيل لـ Trakt (scrobble): بدأ / وقّف مؤقتاً / خلّص.
+/// عند الإيقاف بنسبة 80% أو أكثر Trakt نفسه يسجّلها مشاهَدة، وأقل من هيج يحفظها كتقدّم موقوف.
+class TraktScrobble {
+  final String videoId;
+  final String type; // movie | series
+  TraktScrobble(this.videoId, this.type);
+
+  bool started = false;
+  bool _stopped = false;
+  bool? _lastPlaying;
+
+  Map<String, dynamic>? _target() {
+    final p = videoId.split(':');
+    final imdb = p.first;
+    if (!imdb.startsWith('tt')) return null;
+    if (type == 'series') {
+      if (p.length < 3) return null;
+      final s = int.tryParse(p[1]);
+      final e = int.tryParse(p[2]);
+      if (s == null || e == null) return null;
+      return {
+        'show': {
+          'ids': {'imdb': imdb},
+        },
+        'episode': {'season': s, 'number': e},
+      };
+    }
+    return {
+      'movie': {
+        'ids': {'imdb': imdb},
+      },
+    };
+  }
+
+  double _clamp(double pct) => double.parse(pct.clamp(0.0, 100.0).toStringAsFixed(2));
+
+  /// يستدعى بشكل دوري من المشغّل؛ يرسل فقط عند تغيّر الحالة (تشغيل ↔ إيقاف مؤقت)
+  void update({required bool playing, required double pct}) {
+    if (_stopped || !Trakt.loggedIn) return;
+    if (_lastPlaying == playing) return;
+    if (!started && !playing) return; // لسا ما بدأ فعلياً
+    _lastPlaying = playing;
+    started = true;
+    final t = _target();
+    if (t == null) return;
+    Trakt.post('/scrobble/${playing ? 'start' : 'pause'}', {...t, 'progress': _clamp(pct)}).catchError((_) {});
+  }
+
+  /// عند إغلاق المشغّل
+  Future<void> stop(double pct) async {
+    if (!started || _stopped || !Trakt.loggedIn) return;
+    _stopped = true;
+    final t = _target();
+    if (t == null) return;
+    pct = _clamp(pct);
+    var ok = false;
+    try {
+      await Trakt.post('/scrobble/stop', {...t, 'progress': pct});
+      ok = true;
+    } catch (e) {
+      ok = '$e'.contains('409'); // 409 = مسجّلة قبل شوي، يعتبر نجاح
+    }
+    if (pct >= 80) {
+      if (ok) {
+        // نحدّث الكاش محلياً الآن، وبعدها نسحب من Trakt حتى تكتمل المعرّفات (tmdb)
+        final p = videoId.split(':');
+        TraktHistory.markLocal(
+          type: type,
+          imdb: p.first,
+          season: p.length >= 3 ? int.tryParse(p[1]) : null,
+          episode: p.length >= 3 ? int.tryParse(p[2]) : null,
+          watched: true,
+        );
+        Future.delayed(const Duration(seconds: 4), () => TraktHistory.refreshWatched().catchError((_) {}));
+      } else {
+        // فشل الإرسال (أوفلاين غالباً): نسجّلها مشاهَدة بالطابور
+        await TraktHistory.setWatchedByVideoId(videoId, type, true);
+      }
+    }
+    TraktHistory.dropRemote(videoId);
+  }
+}
