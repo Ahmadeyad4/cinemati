@@ -227,6 +227,60 @@ class TraktHistory {
     }
   }
 
+  /// علّم كل حلقات الموسم مشاهَدة / ألغِ العلامة عنها كلها بطلب واحد لـ Trakt.
+  /// الكاش يتحدّث فوراً، والإرسال يتعاد إذا فشل.
+  static Future<void> setSeasonWatched({
+    String? imdb,
+    String? tmdb,
+    required int season,
+    required List<int> episodes,
+    required bool watched,
+  }) async {
+    if (!Trakt.loggedIn || episodes.isEmpty) return;
+    _ensure();
+    final keys = [if (imdb != null) 'imdb:$imdb', if (tmdb != null) 'tmdb:$tmdb'];
+    for (final k in keys) {
+      final set = _eps!.putIfAbsent(k, () => <String>{});
+      for (final n in episodes) {
+        watched ? set.add('$season:$n') : set.remove('$season:$n');
+      }
+    }
+    _saveWatched();
+    final found = TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+    if (!found) _scheduleWatchedRefresh();
+    version.value++;
+
+    Map<String, dynamic>? ids;
+    if (imdb != null) {
+      ids = {'imdb': imdb};
+    } else if (tmdb != null && int.tryParse(tmdb) != null) {
+      ids = {'tmdb': int.parse(tmdb)};
+    }
+    if (ids == null) return;
+    final at = DateTime.now().toUtc().toIso8601String();
+    final body = {
+      'shows': [
+        {
+          'ids': ids,
+          'seasons': [
+            {
+              'number': season,
+              'episodes': [
+                for (final n in episodes) {'number': n, if (watched) 'watched_at': at},
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    try {
+      await Trakt.post(watched ? '/sync/history' : '/sync/history/remove', body);
+      TraktProgress.invalidate(imdb: imdb, tmdb: int.tryParse(tmdb ?? ''));
+    } catch (_) {
+      await _enqueue(watched, body);
+    }
+  }
+
   /// من videoId (tt123 أو tt123:1:2) مثل ما يستعمله المشغّل
   static Future<void> setWatchedByVideoId(String videoId, String type, bool watched) {
     final p = videoId.split(':');
