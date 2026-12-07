@@ -10,6 +10,7 @@ import '../core/updater.dart';
 import '../widgets/update_dialog.dart';
 import '../core/trakt.dart';
 import '../core/trakt_history.dart';
+import '../core/trakt_progress.dart';
 import '../core/trakt_sync.dart';
 import '../core/watchlist_store.dart';
 import 'addons_screen.dart';
@@ -33,6 +34,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
       TraktSync.syncProfile().then((_) {
         if (mounted) setState(() {});
       }).catchError((_) {});
+      // نجدّد المشاهَد (أفلام/مسلسلات/حلقات) حتى تطلع الأعداد صحيحة بدون ما تدخل على كل مسلسل
+      TraktHistory.sync().catchError((_) {});
     }
   }
 
@@ -201,7 +204,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
               padding: const EdgeInsets.symmetric(vertical: 14),
               child: ValueListenableBuilder<int>(
                 valueListenable: TraktHistory.version,
-                builder: (_, __, ___) => Row(
+                builder: (_, __, ___) => ValueListenableBuilder<int>(
+                  valueListenable: TraktProgress.version,
+                  builder: (_, __, ___) => Row(
                   children: [
                     if (Trakt.loggedIn) ...[
                       _stat('${TraktHistory.watchedMoviesCount}', 'فيلم شاهدته', onTap: () => _openWatched(0)),
@@ -210,6 +215,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ],
                     _stat('${WatchlistStore.rawEntries().length}', 'بقائمتي'),
                   ],
+                ),
                 ),
               ),
             ),
