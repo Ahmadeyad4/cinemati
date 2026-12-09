@@ -8,8 +8,26 @@ import 'l10n.dart';
 class TmdbExtra {
   final double? rating;
   final List<String> genres;
+  final List<int> genreIds; // بنفس ترتيب genres
   final int? runtime; // دقائق
-  const TmdbExtra({this.rating, this.genres = const [], this.runtime});
+  const TmdbExtra({this.rating, this.genres = const [], this.genreIds = const [], this.runtime});
+}
+
+/// نوع (أكشن، دراما..) موحّد بين الأفلام والمسلسلات.
+/// TMDB يستخدم معرّفات مختلفة للأفلام والمسلسلات (مثلاً أكشن فيلم=28، أكشن مسلسل=10759)،
+/// فنخزّن المعرّفين مع بعض. null = هذا النوع غير موجود بذاك القسم.
+class GenreRef {
+  final String name;
+  final int? movieId;
+  final int? tvId;
+  const GenreRef({required this.name, this.movieId, this.tvId});
+}
+
+/// صفحة نتائج من تصفح نوع معين
+class DiscoverPage {
+  final List<MetaItem> items;
+  final int totalPages;
+  const DiscoverPage(this.items, this.totalPages);
 }
 
 /// المفتاح يتمرر وقت البناء: --dart-define=TMDB_KEY=xxxx
@@ -26,6 +44,8 @@ class Tmdb {
     if (path.startsWith('/search')) return null;
     if (path.startsWith('/trending') || path.endsWith('/popular')) return const Duration(minutes: 30);
     if (path.startsWith('/find')) return const Duration(days: 30);
+    if (path.startsWith('/discover')) return const Duration(hours: 1);
+    if (path.startsWith('/genre')) return const Duration(days: 30);
     if (path.contains('/season/')) return const Duration(hours: 6);
     return const Duration(hours: 24);
   }
@@ -170,11 +190,81 @@ class Tmdb {
           for (final g in (j['genres'] as List? ?? const []))
             if (g is Map && g['name'] != null) g['name'].toString()
         ],
+        genreIds: [
+          for (final g in (j['genres'] as List? ?? const []))
+            if (g is Map && g['name'] != null && g['id'] is num) (g['id'] as num).toInt()
+        ],
         runtime: rt is num && rt > 0 ? rt.toInt() : null,
       );
     } catch (_) {
       return null;
     }
+  }
+
+  // ---------- تصفح حسب النوع ----------
+
+  /// معرّف نوع الفيلم → معرّف نوعه المقابل بالمسلسلات (null = ما له مقابل)
+  static const _movieToTv = <int, int?>{
+    28: 10759, // أكشن
+    12: 10759, // مغامرة
+    16: 16,
+    35: 35,
+    80: 80,
+    99: 99,
+    18: 18,
+    10751: 10751,
+    14: 10765, // فانتازيا
+    878: 10765, // خيال علمي
+    9648: 9648,
+    37: 37,
+    10752: 10768, // حرب
+    36: null,
+    27: null,
+    10402: null,
+    10749: null,
+    53: null,
+    10770: null,
+  };
+
+  /// أنواع تخص المسلسلات فقط (أطفال، واقع، دراما يومية)
+  static const _tvOnly = [10762, 10764, 10766];
+
+  static List<GenreRef>? _genresMemo;
+
+  /// قائمة الأنواع الموحدة. الأسماء من TMDB فتجي بلغة التطبيق.
+  static Future<List<GenreRef>> genres() async {
+    if (_genresMemo != null) return _genresMemo!;
+    final res = await Future.wait([_get('/genre/movie/list'), _get('/genre/tv/list')]);
+    Map<int, String> names(Map<String, dynamic> j) => {
+          for (final g in (j['genres'] as List? ?? const []))
+            if (g is Map && g['id'] is num) (g['id'] as num).toInt(): (g['name'] ?? '').toString()
+        };
+    final movie = names(res[0]);
+    final tv = names(res[1]);
+    final out = <GenreRef>[
+      for (final e in movie.entries)
+        GenreRef(name: e.value, movieId: e.key, tvId: _movieToTv.containsKey(e.key) ? _movieToTv[e.key] : null),
+      for (final id in _tvOnly)
+        if (tv.containsKey(id)) GenreRef(name: tv[id]!, tvId: id),
+    ];
+    return _genresMemo = out;
+  }
+
+  /// تصفح أفلام أو مسلسلات نوع معين، الأشهر أولاً. type: movie | tv
+  static Future<DiscoverPage> byGenre(String type, int genreId, {int page = 1}) async {
+    final j = await _get('/discover/$type', {
+      'with_genres': '$genreId',
+      'sort_by': 'popularity.desc',
+      'include_adult': 'false',
+      'vote_count.gte': '20', // نستبعد الأعمال المجهولة تماماً
+      'page': '$page',
+    });
+    final items = [
+      for (final x in (j['results'] as List? ?? const []))
+        if (x is Map<String, dynamic> && x['poster_path'] != null) _fromJson(x, type)
+    ];
+    final total = (j['total_pages'] as num?)?.toInt() ?? 1;
+    return DiscoverPage(items, total > 500 ? 500 : total); // TMDB يسمح بـ 500 صفحة كحد أقصى
   }
 
   // ---------- الأجزاء المرتبطة والممثلين ----------

@@ -447,6 +447,7 @@ const Map<String, List<String>> kTranslations = {
   'ما لقيت معرّف IMDb لهذا المسلسل': ['Couldn\'t find an IMDb ID for this series', 'ناسنامەی IMDb بۆ ئەم زنجیرەیە نەدۆزرایەوە', 'Bu dizi için IMDb kimliği bulunamadı', 'Aucun identifiant IMDb trouvé pour cette série'],
   'ما لكينا إضافة بهذا الاسم': ['We couldn\'t find an add-on with this name', 'زیادکراوێکمان بەم ناوە نەدۆزییەوە', 'Bu adla bir eklenti bulamadık', 'Nous n\'avons trouvé aucune extension de ce nom'],
   'ما لكينا مصادر لهذا العنوان بالإضافات الحالية': ['We couldn\'t find sources for this title in the current add-ons', 'سەرچاوەمان بۆ ئەم ناونیشانە لە زیادکراوە ئێستاکاندا نەدۆزییەوە', 'Mevcut eklentilerde bu başlık için kaynak bulamadık', 'Nous n\'avons trouvé aucune source pour ce titre dans les extensions actuelles'],
+  'تصفح حسب النوع': ['Browse by genre', 'گەڕان بەپێی جۆر', 'Türe göre gözat', 'Parcourir par genre'],
   'ما لكينا نتائج': ['We found no results', 'هیچ ئەنجامێکمان نەدۆزییەوە', 'Sonuç bulamadık', 'Aucun résultat'],
   'ما يشوفها غيرك': ['Only you can see it', 'تەنها تۆ دەیبینیت', 'Yalnızca sen görebilirsin', 'Visible par vous seul'],
   'مباشر': ['Direct', 'ڕاستەوخۆ', 'Doğrudan', 'Direct'],
