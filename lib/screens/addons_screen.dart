@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:flutter/services.dart';
 import '../core/addon.dart';
 import '../core/addon_search.dart';
@@ -113,12 +114,12 @@ class _AddonsScreenState extends State<AddonsScreen> {
         title: const Text('الإضافات'),
         actions: [
           IconButton(
-            tooltip: 'استيراد من النسخ',
+            tooltip: tr('استيراد من النسخ'),
             icon: const Icon(Icons.content_paste_go),
             onPressed: _busy ? null : _importFromClipboard,
           ),
           IconButton(
-            tooltip: 'نسخ كل الإضافات',
+            tooltip: tr('نسخ كل الإضافات'),
             icon: const Icon(Icons.copy_all),
             onPressed: urls.isEmpty ? null : () => _copy(_allAsText(), 'تم نسخ ${urls.length} إضافة'),
           ),
@@ -147,8 +148,8 @@ class _AddonsScreenState extends State<AddonsScreen> {
                   child: TextField(
                     controller: _ctrl,
                     decoration: InputDecoration(
-                      hintText: 'الصق رابط الإضافة (manifest.json)',
-                      errorText: _error,
+                      hintText: tr('الصق رابط الإضافة (manifest.json)'),
+                      errorText: _error == null ? null : tr(_error!),
                       border: const OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _add(),
@@ -181,12 +182,12 @@ class _AddonsScreenState extends State<AddonsScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                tooltip: 'نسخ الاسم والرابط',
+                                tooltip: tr('نسخ الاسم والرابط'),
                                 icon: const Icon(Icons.copy),
                                 onPressed: () => _copy('${_label(u)}\n$u', 'تم النسخ'),
                               ),
                               IconButton(
-                                tooltip: 'حذف',
+                                tooltip: tr('حذف'),
                                 icon: const Icon(Icons.delete_outline),
                                 onPressed: () async {
                                   await AddonStore.remove(u);

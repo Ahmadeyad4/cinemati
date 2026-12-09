@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:app_links/app_links.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'core/l10n_widgets.dart';
 import 'package:media_kit/media_kit.dart';
 import 'core/addon.dart';
 import 'core/addon_store.dart';
@@ -28,6 +29,7 @@ Future<void> main() async {
     await SkipStore.init();
     await WatchlistStore.init();
     await SettingsStore.init();
+    L10n.init(); // لغة الواجهة المحفوظة
     await TmdbCache.init();
     await TraktStore.init();
     await DownloadManager.instance.init();
@@ -68,8 +70,10 @@ class CinematiApp extends StatefulWidget {
 
 class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
   int _lastResumeSync = DateTime.now().millisecondsSinceEpoch;
-  final _navKey = GlobalKey<NavigatorState>();
-  final _msgKey = GlobalKey<ScaffoldMessengerState>();
+  // تتجدد مع كل تغيير لغة حتى ما يُعاد استخدام Navigator القديم (فيبنى التطبيق من جديد بلغته الجديدة)
+  var _navKey = GlobalKey<NavigatorState>();
+  var _msgKey = GlobalKey<ScaffoldMessengerState>();
+  String _builtLang = L10n.lang;
   StreamSubscription<Uri>? _sub;
 
   @override
@@ -123,7 +127,7 @@ class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
       final ok = await showDialog<bool>(
         context: ctx,
         builder: (c) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: L10n.dir,
           child: AlertDialog(
             title: Text('تثبيت ${m.name}؟'),
             content: Text(m.description ?? m.manifestUrl, maxLines: 6, overflow: TextOverflow.ellipsis),
@@ -144,16 +148,28 @@ class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'سينماتي',
-      navigatorKey: _navKey,
-      scaffoldMessengerKey: _msgKey,
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData.dark(useMaterial3: true).copyWith(
-        scaffoldBackgroundColor: const Color(0xFF0B0B10),
-      ),
-      builder: (context, child) => Directionality(textDirection: TextDirection.rtl, child: child!),
-      home: const AppShell(),
+    // تغيير اللغة يعيد بناء التطبيق كله (المفتاح = اللغة) فتتبدل كل النصوص والاتجاه
+    return ValueListenableBuilder<String>(
+      valueListenable: L10n.notifier,
+      builder: (context, lang, _) {
+        if (lang != _builtLang) {
+          _builtLang = lang;
+          _navKey = GlobalKey<NavigatorState>();
+          _msgKey = GlobalKey<ScaffoldMessengerState>();
+        }
+        return MaterialApp(
+          key: ValueKey(lang),
+          title: tr('سينماتي'),
+          navigatorKey: _navKey,
+          scaffoldMessengerKey: _msgKey,
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData.dark(useMaterial3: true).copyWith(
+            scaffoldBackgroundColor: const Color(0xFF0B0B10),
+          ),
+          builder: (context, child) => Directionality(textDirection: L10n.dir, child: child!),
+          home: const AppShell(),
+        );
+      },
     );
   }
 }

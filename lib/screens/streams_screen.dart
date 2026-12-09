@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/addon.dart';
 import '../core/addon_store.dart';
 import '../core/models.dart';
@@ -172,7 +173,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
       SnackBar(
         content: const Text('بدأ التنزيل'),
         action: SnackBarAction(
-          label: 'عرض',
+          label: tr('عرض'),
           onPressed: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const DownloadsScreen()),
@@ -471,7 +472,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
                   ),
                   if (x.playable)
                     PopupMenuButton<String>(
-                      tooltip: 'خيارات',
+                      tooltip: tr('خيارات'),
                       onSelected: (v) => v == 'play' ? _playAny(st) : _downloadAny(st),
                       itemBuilder: (_) => [
                         const PopupMenuItem(value: 'play', child: Text('تشغيل')),

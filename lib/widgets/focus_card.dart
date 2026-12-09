@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 
 /// بطاقة تنتقل لها بالريموت (D-pad) وتتكبّر وتظهر لها حدود وقت التحديد
 class FocusCard extends StatefulWidget {

@@ -1,8 +1,10 @@
 import 'dart:io';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/episode_alerts.dart';
 import '../core/addon_store.dart';
 import '../core/settings_store.dart';
+import '../core/update_notifier.dart';
 import '../core/updater.dart';
 import '../widgets/update_dialog.dart';
 import '../core/trakt.dart';
@@ -81,6 +83,27 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } else {
       messenger.showSnackBar(const SnackBar(content: Text('تمام، راح أنبّهك لما تنزل حلقة جديدة')));
     }
+  }
+
+  /// اختيار لغة الواجهة: يعيد بناء التطبيق كله باللغة الجديدة
+  Future<void> _pickLanguage() async {
+    final code = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('اللغة / Language'),
+        children: [
+          for (final k in L10n.codes)
+            ListTile(
+              title: nativeText(L10n.names[k]!),
+              trailing: k == L10n.lang ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(c, k),
+            ),
+        ],
+      ),
+    );
+    if (code == null || code == L10n.lang) return;
+    await UpdateNotifier.saveLang(code);
+    await L10n.set(code);
   }
 
   Future<void> _openTrakt() async {
@@ -194,7 +217,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   leading: const Icon(Icons.pause_circle_outline, color: Color(0xFFFFA726)),
                   title: const Text('المسلسلات الموقوفة'),
                   subtitle: Text(TraktDropped.count == 0 ? 'ما أوقفت أي مسلسل' : '${TraktDropped.count} مسلسل'),
-                  trailing: const Icon(Icons.chevron_left),
+                  trailing: Icon(chevronIcon),
                   onTap: () => _openWatched(2),
                 ),
               ),
@@ -208,7 +231,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               subtitle: Text(Trakt.loggedIn
                   ? 'مربوط${user.isEmpty ? '' : ' • $user'}'
                   : 'اربط حسابك لمزامنة قائمتي وقوائمك وما شاهدته'),
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: _openTrakt,
             ),
           ),
@@ -230,7 +253,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               leading: const Icon(Icons.extension),
               title: const Text('الإضافات'),
               subtitle: Text('${AddonStore.urls.length} مثبّتة'),
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => const AddonsScreen()));
                 if (mounted) setState(() {});
@@ -240,11 +263,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: 8),
           Card(
             child: ListTile(
+              leading: const Icon(Icons.language),
+              title: const Text('اللغة / Language'),
+              subtitle: nativeText(L10n.names[L10n.lang]!),
+              trailing: Icon(chevronIcon),
+              onTap: _pickLanguage,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Card(
+            child: ListTile(
               leading: const Icon(Icons.system_update),
               title: const Text('التحديثات'),
               subtitle: Text('النسخة الحالية: ${Updater.appVersion}\nالتحميل يدعم الإيقاف المؤقت والاستمرار'),
               isThreeLine: true,
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: () => checkForUpdate(context, manual: true),
             ),
           ),

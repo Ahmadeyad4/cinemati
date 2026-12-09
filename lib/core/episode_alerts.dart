@@ -3,6 +3,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/timezone.dart' as tz;
 import 'settings_store.dart';
 import 'trakt.dart';
+import 'l10n.dart';
 
 /// تنبيه الحلقات الجديدة.
 /// نسحب تقويم Trakt (٣٠ يوم قدام) والتطبيق مفتوح، ونجدول إشعار محلي لكل حلقة وقت نزولها.
@@ -70,15 +71,15 @@ class EpisodeAlerts {
         if (!at.isAfter(now)) continue;
         await _plugin.zonedSchedule(
           _baseId + n,
-          'حلقة جديدة: ${it.show.title}',
-          'نزلت الحلقة ${it.number} من الموسم ${it.season}',
+          tr('حلقة جديدة: ${it.show.title}'),
+          tr('نزلت الحلقة ${it.number} من الموسم ${it.season}'),
           // نمرّر الوقت كلحظة مطلقة (UTC) فما نحتاج نعرف المنطقة الزمنية للجهاز
           tz.TZDateTime.from(at.toUtc(), tz.UTC),
-          const NotificationDetails(
+          NotificationDetails(
             android: AndroidNotificationDetails(
               'cinemati_episodes',
-              'حلقات جديدة',
-              channelDescription: 'إشعار لما تنزل حلقة جديدة من مسلسلاتك',
+              tr('حلقات جديدة'),
+              channelDescription: tr('إشعار لما تنزل حلقة جديدة من مسلسلاتك'),
               importance: Importance.high,
               priority: Priority.high,
             ),

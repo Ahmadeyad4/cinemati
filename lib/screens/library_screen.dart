@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
@@ -31,12 +32,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
           title: const Text('مكتبتي'),
           actions: [
             IconButton(
-              tooltip: 'تحديث',
+              tooltip: tr('تحديث'),
               icon: const Icon(Icons.refresh),
               onPressed: () => setState(() => _tick++),
             ),
           ],
-          bottom: const TabBar(tabs: [Tab(text: 'قائمتي'), Tab(text: 'قوائم Trakt')]),
+          bottom: const TabBar(tabs: [Tab(child: Text('قائمتي')), Tab(child: Text('قوائم Trakt'))]),
         ),
         body: TabBarView(
           children: [
@@ -229,7 +230,7 @@ class _TraktListsTabState extends State<_TraktListsTab> with AutomaticKeepAliveC
                 leading: const Icon(Icons.video_library_outlined),
                 title: Text(l.name),
                 subtitle: Text('${l.count} عنصر'),
-                trailing: const Icon(Icons.chevron_left),
+                trailing: Icon(chevronIcon),
                 onTap: () => Navigator.push(
                   context,
                   MaterialPageRoute(builder: (_) => TraktListScreen(list: l)),

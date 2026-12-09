@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/trakt.dart';
 import '../core/trakt_dropped.dart';

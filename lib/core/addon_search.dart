@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import 'l10n_widgets.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 /// يفتح المتصفح ببحث عن إضافات Stremio اللي يحتاجها التطبيق (كتالوج + مصادر تشغيل + ترجمات)

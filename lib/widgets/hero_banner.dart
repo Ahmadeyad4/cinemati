@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
@@ -217,7 +218,7 @@ class _HeroBannerState extends State<HeroBanner> {
                     builder: (_, __, ___) {
                       final saved = WatchlistStore.contains(item);
                       return IconButton.filledTonal(
-                        tooltip: saved ? 'إزالة من قائمتي' : 'أريد مشاهدته',
+                        tooltip: tr(saved ? 'إزالة من قائمتي' : 'أريد مشاهدته'),
                         icon: Icon(saved ? Icons.bookmark : Icons.bookmark_add_outlined),
                         onPressed: () async {
                           final added = await WatchlistStore.toggle(item);
@@ -233,7 +234,7 @@ class _HeroBannerState extends State<HeroBanner> {
                   if (item.type == 'movie') ...[
                     const SizedBox(width: 8),
                     IconButton.filledTonal(
-                      tooltip: 'التفاصيل',
+                      tooltip: tr('التفاصيل'),
                       icon: const Icon(Icons.info_outline),
                       onPressed: () => _details(item),
                     ),

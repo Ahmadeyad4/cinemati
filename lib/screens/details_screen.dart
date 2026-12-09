@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/models.dart';
@@ -282,7 +283,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
           onPressed: () => _openTrailer(ids),
         )
       : IconButton.filledTonal(
-          tooltip: 'الإعلان التشويقي',
+          tooltip: tr('الإعلان التشويقي'),
           icon: const Icon(Icons.ondemand_video),
           onPressed: () => _openTrailer(ids),
         );
@@ -381,7 +382,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         content: Text(msg),
         duration: const Duration(seconds: 6),
         action: SnackBarAction(
-          label: 'عرض',
+          label: tr('عرض'),
           onPressed: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const DownloadsScreen()),
@@ -484,7 +485,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
         if (Trakt.loggedIn) ...[
           const SizedBox(width: 8),
           IconButton.filledTonal(
-            tooltip: 'أضف إلى قائمة Trakt',
+            tooltip: tr('أضف إلى قائمة Trakt'),
             icon: const Icon(Icons.playlist_add),
             onPressed: () => showAddToTraktList(context, item),
           ),
@@ -504,7 +505,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
             );
           }
           return IconButton.filledTonal(
-            tooltip: saved ? 'إزالة من قائمتي' : 'أريد مشاهدته',
+            tooltip: tr(saved ? 'إزالة من قائمتي' : 'أريد مشاهدته'),
             icon: icon,
             onPressed: _toggleList,
           );
@@ -628,7 +629,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
           _trailerBtn(ids, labeled: false),
           const SizedBox(width: 8),
           IconButton.filledTonal(
-            tooltip: 'تنزيل',
+            tooltip: tr('تنزيل'),
             icon: const Icon(Icons.download),
             onPressed: () => _openStreams('movie', vid, item.name, download: true),
           ),
@@ -735,14 +736,14 @@ class _DetailsScreenState extends State<DetailsScreen> {
                   children: [
                     IconButton(
                       visualDensity: VisualDensity.compact,
-                      tooltip: 'تنزيل الحلقة',
+                      tooltip: tr('تنزيل الحلقة'),
                       icon: const Icon(Icons.download_outlined),
                       onPressed: () => _openEpisode(ids, ep, download: true),
                     ),
                     if (Trakt.loggedIn)
                       IconButton(
                         visualDensity: VisualDensity.compact,
-                        tooltip: watched ? 'شفتها (اضغط لإلغاء العلامة)' : 'علّم كمشاهَدة',
+                        tooltip: tr(watched ? 'شفتها (اضغط لإلغاء العلامة)' : 'علّم كمشاهَدة'),
                         icon: Icon(watched ? Icons.check_circle : Icons.check_circle_outline,
                             color: watched ? const Color(0xFF66BB6A) : null),
                         onPressed: () => _toggleEpWatched(ids, ep),
@@ -824,7 +825,7 @@ class _DetailsScreenState extends State<DetailsScreen> {
                                   imdb: ids.imdb, tmdb: ids.tmdb, season: e.season, episode: e.number));
                               return IconButton(
                                 visualDensity: VisualDensity.compact,
-                                tooltip: all ? 'إلغاء مشاهدة الكل' : 'علّم الكل مشاهَد',
+                                tooltip: tr(all ? 'إلغاء مشاهدة الكل' : 'علّم الكل مشاهَد'),
                                 icon: Icon(all ? Icons.check_circle : Icons.done_all,
                                     color: all ? const Color(0xFF66BB6A) : null),
                                 onPressed: () => _toggleSeasonWatched(ids, eps),

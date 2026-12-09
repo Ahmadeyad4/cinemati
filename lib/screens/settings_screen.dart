@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:path_provider/path_provider.dart';
 import '../core/account.dart';
 import '../core/addon_store.dart';
@@ -53,7 +54,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: L10n.dir,
           child: AlertDialog(
             title: Text(SettingsStore.profileName.isEmpty ? 'إنشاء حساب' : 'تعديل الحساب'),
             content: SingleChildScrollView(
@@ -76,7 +77,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 TextField(
                   controller: name,
                   maxLength: 30,
-                  decoration: const InputDecoration(labelText: 'الاسم', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: tr('الاسم'), border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 4),
                 const Text(
@@ -151,7 +152,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               leading: const Icon(Icons.extension),
               title: const Text('الإضافات'),
               subtitle: Text('${AddonStore.urls.length} مثبّتة'),
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => const AddonsScreen()));
                 if (mounted) setState(() {});
@@ -166,7 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text(Trakt.loggedIn
                   ? 'مربوط${TraktStore.username.isEmpty ? '' : ' • ${TraktStore.username}'}'
                   : 'اربط حسابك لمزامنة قائمتي وقوائمك وما شاهدته'),
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: () async {
                 await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
                 if (mounted) setState(() {});
@@ -180,7 +181,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: const Text('التحديثات'),
               subtitle: Text('النسخة الحالية: ${Updater.appVersion}\nالتحميل يدعم الإيقاف المؤقت والاستمرار'),
               isThreeLine: true,
-              trailing: const Icon(Icons.chevron_left),
+              trailing: Icon(chevronIcon),
               onTap: () => checkForUpdate(context, manual: true),
             ),
           ),

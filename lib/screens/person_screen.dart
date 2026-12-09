@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../widgets/poster_metrics.dart';

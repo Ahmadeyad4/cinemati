@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/settings_store.dart';
 import '../core/update_notifier.dart';
 import '../core/updater.dart';

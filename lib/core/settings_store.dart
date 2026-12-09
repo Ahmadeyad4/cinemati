@@ -56,6 +56,10 @@ class SettingsStore {
   static String get subtitleLang2 => _box.get('subLang2', defaultValue: 'off') as String;
   static Future<void> setSubtitleLang2(String v) => _box.put('subLang2', v);
 
+  /// لغة واجهة التطبيق: ar / en / ckb / tr / fr
+  static String get appLang => _box.get('appLang', defaultValue: 'ar') as String;
+  static Future<void> setAppLang(String v) => _box.put('appLang', v);
+
   /// تحديث التطبيق
   static String get skippedVersion => _box.get('skipVersion', defaultValue: '') as String;
   static Future<void> setSkippedVersion(String v) => _box.put('skipVersion', v);

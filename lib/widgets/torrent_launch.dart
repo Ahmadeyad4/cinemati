@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/torrent_service.dart';
 import '../screens/player_screen.dart';
 import 'torrent_settings.dart';

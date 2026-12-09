@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/addon.dart';
 import '../core/addon_directory.dart';
 import '../core/addon_store.dart';
@@ -53,18 +54,18 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: L10n.dir,
           child: AlertDialog(
             title: const Text('حفظ إضافة بالملاحظات'),
             content: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                TextField(controller: name, decoration: const InputDecoration(labelText: 'الاسم (مثلاً Torrentio)')),
+                TextField(controller: name, decoration: InputDecoration(labelText: tr('الاسم (مثلاً Torrentio)'))),
                 TextField(
                   controller: url,
                   textDirection: TextDirection.ltr,
-                  decoration: InputDecoration(labelText: 'رابط الإضافة', errorText: err),
+                  decoration: InputDecoration(labelText: tr('رابط الإضافة'), errorText: err == null ? null : tr(err!)),
                 ),
-                TextField(controller: note, decoration: const InputDecoration(labelText: 'ملاحظة (اختياري)')),
+                TextField(controller: note, decoration: InputDecoration(labelText: tr('ملاحظة (اختياري)'))),
               ]),
             ),
             actions: [
@@ -111,7 +112,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: AlertDialog(
           title: Text('حذف ${e.name} من الملاحظات؟'),
           actions: [
@@ -161,7 +162,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       appBar: AppBar(
         title: const Text('اكتشف الإضافات'),
         actions: [
-          IconButton(tooltip: 'حفظ رابط إضافة بالملاحظات', icon: const Icon(Icons.note_add_outlined), onPressed: _addNote),
+          IconButton(tooltip: tr('حفظ رابط إضافة بالملاحظات'), icon: const Icon(Icons.note_add_outlined), onPressed: _addNote),
         ],
       ),
       body: FutureBuilder<List<DirectoryEntry>>(
@@ -180,7 +181,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
                 controller: _search,
                 textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
-                  hintText: 'ابحث عن إضافة بالاسم أو الوصف',
+                  hintText: tr('ابحث عن إضافة بالاسم أو الوصف'),
                   prefixIcon: const Icon(Icons.search),
                   suffixIcon: _query.isEmpty
                       ? null

@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/models.dart';
 import '../core/trakt.dart';
 import '../core/trakt_dropped.dart';
@@ -21,7 +22,7 @@ class WatchedScreen extends StatelessWidget {
       child: Scaffold(
         appBar: AppBar(
           title: const Text('شاهدته'),
-          bottom: const TabBar(tabs: [Tab(text: 'أفلام'), Tab(text: 'مسلسلات'), Tab(text: 'موقوفة')]),
+          bottom: const TabBar(tabs: [Tab(child: Text('أفلام')), Tab(child: Text('مسلسلات')), Tab(child: Text('موقوفة'))]),
         ),
         body: const TabBarView(
           children: [

@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/account.dart';
@@ -123,7 +124,7 @@ class _TraktScreenState extends State<TraktScreen> {
       context: context,
       builder: (c) => StatefulBuilder(
         builder: (c, set) => Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: L10n.dir,
           child: AlertDialog(
             title: Text(existing == null ? 'قائمة جديدة' : 'تعديل القائمة'),
             content: SingleChildScrollView(
@@ -132,13 +133,13 @@ class _TraktScreenState extends State<TraktScreen> {
                   controller: name,
                   autofocus: true,
                   maxLength: 60,
-                  decoration: const InputDecoration(labelText: 'اسم القائمة', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: tr('اسم القائمة'), border: OutlineInputBorder()),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: desc,
                   maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'وصف (اختياري)', border: OutlineInputBorder()),
+                  decoration: InputDecoration(labelText: tr('وصف (اختياري)'), border: OutlineInputBorder()),
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -196,7 +197,7 @@ class _TraktScreenState extends State<TraktScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: AlertDialog(
           title: Text('حذف "${l.name}"؟'),
           content: const Text('تنحذف القائمة من حسابك على Trakt نهائياً. الأفلام والمسلسلات نفسها ما تنحذف.'),
@@ -250,7 +251,7 @@ class _TraktScreenState extends State<TraktScreen> {
       context: context,
       builder: (c) => SafeArea(
         child: Directionality(
-          textDirection: TextDirection.rtl,
+          textDirection: L10n.dir,
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             ListTile(
               leading: const Icon(Icons.edit_note),
@@ -674,7 +675,7 @@ class _TraktListScreenState extends State<TraktListScreen> {
         title: Text(widget.list.name),
         actions: [
           IconButton(
-            tooltip: _hide ? 'إظهار اللي شفته' : 'إخفاء اللي شفته',
+            tooltip: tr(_hide ? 'إظهار اللي شفته' : 'إخفاء اللي شفته'),
             icon: Icon(_hide ? Icons.visibility_off : Icons.visibility_outlined),
             onPressed: () {
               setState(() => _hide = !_hide);
@@ -683,7 +684,7 @@ class _TraktListScreenState extends State<TraktListScreen> {
             },
           ),
           IconButton(
-            tooltip: _edit ? 'تم' : 'تعديل القائمة',
+            tooltip: tr(_edit ? 'تم' : 'تعديل القائمة'),
             icon: Icon(_edit ? Icons.done : Icons.edit_outlined),
             onPressed: () => setState(() => _edit = !_edit),
           ),

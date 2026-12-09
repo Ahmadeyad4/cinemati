@@ -12,6 +12,7 @@ import 'scan_queue.dart';
 import 'settings_store.dart';
 import 'subtitle_pick.dart';
 import 'torrent_service.dart';
+import 'l10n.dart';
 
 class DownloadRecord {
   final String id;
@@ -350,10 +351,10 @@ class DownloadManager extends ChangeNotifier {
     final d = FileDownloader();
     d.configureNotificationForGroup(
       _group,
-      running: const TaskNotification('جاري التنزيل', '{displayName}'),
-      complete: const TaskNotification('اكتمل التنزيل', '{displayName}'),
-      error: const TaskNotification('فشل التنزيل', '{displayName}'),
-      paused: const TaskNotification('التنزيل متوقف', '{displayName}'),
+      running: TaskNotification(tr('جاري التنزيل'), '{displayName}'),
+      complete: TaskNotification(tr('اكتمل التنزيل'), '{displayName}'),
+      error: TaskNotification(tr('فشل التنزيل'), '{displayName}'),
+      paused: TaskNotification(tr('التنزيل متوقف'), '{displayName}'),
       progressBar: true,
     );
     d.updates.listen(_onUpdate);

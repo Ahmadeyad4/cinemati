@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'models.dart';
 import 'tmdb_cache.dart';
+import 'l10n.dart';
 
 /// معلومات إضافية لصفحة التفاصيل (تقييم، تصنيفات، مدة)
 class TmdbExtra {
@@ -32,7 +33,7 @@ class Tmdb {
   /// طلب TMDB مع: كاش على القرص، دمج الطلبات المتطابقة الجارية، ونسخة قديمة عند انقطاع الشبكة.
   static Future<Map<String, dynamic>> _get(String path, [Map<String, String> q = const {}]) {
     if (_key.isEmpty) return Future.error(Exception('TMDB_KEY غير موجود'));
-    final params = {'language': 'ar', ...q};
+    final params = {'language': L10n.tmdbLang, ...q};
     final sorted = params.keys.toList()..sort();
     final cacheKey = '$path?${[for (final k in sorted) '$k=${params[k]}'].join('&')}';
     final ttl = _ttl(path);

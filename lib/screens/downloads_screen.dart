@@ -1,6 +1,7 @@
 import 'package:background_downloader/background_downloader.dart' show TaskStatus;
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/download_manager.dart';
 import '../core/export_service.dart';
 import '../core/scan_queue.dart';
@@ -265,19 +266,19 @@ class DownloadsScreen extends StatelessWidget {
     final st = r.taskStatus;
     if (r.isComplete) {
       return IconButton(
-        tooltip: 'تشغيل',
+        tooltip: tr('تشغيل'),
         icon: const Icon(Icons.play_circle_fill, size: 30),
         onPressed: () => _play(context, r),
       );
     }
     if (st == TaskStatus.running) {
-      return IconButton(tooltip: 'إيقاف مؤقت', icon: const Icon(Icons.pause_circle_outline, size: 28), onPressed: () => dm.pause(r));
+      return IconButton(tooltip: tr('إيقاف مؤقت'), icon: const Icon(Icons.pause_circle_outline, size: 28), onPressed: () => dm.pause(r));
     }
     if (st == TaskStatus.paused) {
-      return IconButton(tooltip: 'استئناف', icon: const Icon(Icons.play_circle_outline, size: 28), onPressed: () => dm.resume(r));
+      return IconButton(tooltip: tr('استئناف'), icon: const Icon(Icons.play_circle_outline, size: 28), onPressed: () => dm.resume(r));
     }
     if (st == TaskStatus.failed || st == TaskStatus.canceled || st == TaskStatus.notFound) {
-      return IconButton(tooltip: 'إعادة المحاولة', icon: const Icon(Icons.refresh), onPressed: () => dm.retry(r));
+      return IconButton(tooltip: tr('إعادة المحاولة'), icon: const Icon(Icons.refresh), onPressed: () => dm.retry(r));
     }
     return const SizedBox(width: 8);
   }
@@ -285,7 +286,7 @@ class DownloadsScreen extends StatelessWidget {
   Widget _menu(BuildContext context, DownloadRecord r) {
     final dm = DownloadManager.instance;
     return PopupMenuButton<String>(
-      tooltip: 'خيارات',
+      tooltip: tr('خيارات'),
       onSelected: (v) async {
         if (v == 'watch') {
           _watch(context, r);
@@ -456,7 +457,7 @@ class DownloadsScreen extends StatelessWidget {
               ListTile(
                 title: const Text('سرعة رفع التورنت'),
                 subtitle: Text(uploadLimitLabel()),
-                trailing: const Icon(Icons.chevron_left),
+                trailing: Icon(chevronIcon),
                 onTap: () async {
                   await showUploadLimitDialog(c);
                   dm.refresh();
@@ -486,15 +487,15 @@ class DownloadsScreen extends StatelessWidget {
               title: const Text('التنزيلات'),
               actions: [
                 IconButton(
-                  tooltip: 'إعدادات التنزيل',
+                  tooltip: tr('إعدادات التنزيل'),
                   icon: const Icon(Icons.tune),
                   onPressed: () => _openSettings(context),
                 ),
               ],
               bottom: TabBar(
                 tabs: [
-                  Tab(text: 'جارٍ (${active.length})'),
-                  Tab(text: 'مكتمل (${done.length})'),
+                  Tab(child: Text('جارٍ (${active.length})')),
+                  Tab(child: Text('مكتمل (${done.length})')),
                 ],
               ),
             ),

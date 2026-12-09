@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:workmanager/workmanager.dart';
 import 'updater.dart';
+import 'l10n.dart';
 
 const _taskName = 'cinemati_update_check';
 
@@ -34,6 +35,7 @@ class UpdateNotifier {
   static Future<void> setup() async {
     if (!Platform.isAndroid || Updater.isDevBuild || !Updater.configured) return;
     try {
+      await saveLang(L10n.lang);
       await _initPlugin();
       await _plugin
           .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
@@ -69,6 +71,14 @@ class UpdateNotifier {
     } catch (_) {}
   }
 
+  /// لغة التطبيق تنحفظ بملف حتى تقرأها مهمة الخلفية (ما تقدر تقرأ Hive)
+  static Future<void> saveLang(String code) => _write('lang', code);
+
+  static Future<void> _loadLang() async {
+    final c = await _read('lang');
+    if (L10n.codes.contains(c)) L10n.notifier.value = c;
+  }
+
   /// المستخدم شاف هذي النسخة بالتطبيق (نافذة التحديث): ما ننبهه عنها بإشعار
   static Future<void> markSeen(String version) => _write('notified', version);
 
@@ -89,16 +99,17 @@ class UpdateNotifier {
     if (info == null) return;
     if (await _read('notified') == info.version) return;
 
+    await _loadLang();
     await _initPlugin();
     await _plugin.show(
       _notifId,
-      'اكو تحديث جديد لسينماتي',
-      'النسخة ${info.version} جاهزة، اضغط للتحديث',
-      const NotificationDetails(
+      tr('اكو تحديث جديد لسينماتي'),
+      tr('النسخة ${info.version} جاهزة، اضغط للتحديث'),
+      NotificationDetails(
         android: AndroidNotificationDetails(
           'cinemati_update',
-          'تحديثات التطبيق',
-          channelDescription: 'إشعار عند صدور نسخة جديدة من التطبيق',
+          tr('تحديثات التطبيق'),
+          channelDescription: tr('إشعار عند صدور نسخة جديدة من التطبيق'),
           importance: Importance.high,
           priority: Priority.high,
         ),

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
+import 'l10n.dart';
 
 /// خدمة مقدمة (Foreground Service) بأندرويد: تخلي التطبيق شغال بالخلفية
 /// حتى يكمل تنزيل التورنت، وتعرض إشعار بالتقدم.
@@ -14,8 +15,8 @@ class DownloadForeground {
     FlutterForegroundTask.init(
       androidNotificationOptions: AndroidNotificationOptions(
         channelId: 'cinemati_torrent',
-        channelName: 'تنزيل التورنت',
-        channelDescription: 'يبقي تنزيل التورنت شغال بالخلفية',
+        channelName: tr('تنزيل التورنت'),
+        channelDescription: tr('يبقي تنزيل التورنت شغال بالخلفية'),
         channelImportance: NotificationChannelImportance.LOW,
         priority: NotificationPriority.LOW,
       ),
@@ -41,13 +42,13 @@ class DownloadForeground {
         _starting = true;
         await FlutterForegroundTask.startService(
           serviceId: 4711,
-          notificationTitle: 'سينماتي',
-          notificationText: text,
+          notificationTitle: tr('سينماتي'),
+          notificationText: tr(text),
         );
         _running = true;
         _starting = false;
       } else {
-        await FlutterForegroundTask.updateService(notificationText: text);
+        await FlutterForegroundTask.updateService(notificationText: tr(text));
       }
     } catch (_) {
       _starting = false;

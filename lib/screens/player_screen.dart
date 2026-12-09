@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
@@ -198,7 +199,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (_cues2.isNotEmpty || _userClear2 || _loading2) return;
     final saved = widget.subtitlePath2;
     if (saved != null) {
-      await _setSecondary(path: saved, label: 'الترجمة الثانية', remember: false);
+      await _setSecondary(path: saved, label: tr('الترجمة الثانية'), remember: false);
       return;
     }
     final pref2 = SettingsStore.subtitleLang2;
@@ -361,7 +362,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: StatefulBuilder(
           builder: (ctx, setD) => SimpleDialog(
             title: const Text('الترجمة الثانية (بنفس الوقت)'),
@@ -850,7 +851,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: StatefulBuilder(
           builder: (ctx, setD) => Dialog(
             child: ConstrainedBox(
@@ -860,7 +861,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const TabBar(tabs: [Tab(text: 'الترجمة'), Tab(text: 'الصوت'), Tab(text: 'ضبط')]),
+                    const TabBar(tabs: [Tab(child: Text('الترجمة')), Tab(child: Text('الصوت')), Tab(child: Text('ضبط'))]),
                     Flexible(
                       child: SizedBox(
                         height: h * 0.9 - 56,
@@ -971,7 +972,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: StatefulBuilder(
           builder: (ctx, setD) {
             final cats = SettingsStore.skipCats;
@@ -1097,7 +1098,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     await showDialog(
       context: context,
       builder: (ctx) => Directionality(
-        textDirection: TextDirection.rtl,
+        textDirection: L10n.dir,
         child: SimpleDialog(
           title: const Text('سرعة التشغيل'),
           children: [
@@ -1199,10 +1200,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
           child: Directionality(
-            textDirection: TextDirection.rtl,
+            textDirection: L10n.dir,
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(
-                tooltip: 'إخفاء',
+                tooltip: tr('إخفاء'),
                 icon: const Icon(Icons.close, size: 18),
                 onPressed: () => setState(() => _nextDismissed = true),
               ),
@@ -1255,18 +1256,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 18)),
             ),
             IconButton(
-              tooltip: 'عرض الشاشة: ${_fitNames[_fitMode]}',
+              tooltip: tr('عرض الشاشة: ${_fitNames[_fitMode]}'),
               icon: Icon(_fitMode == 0 ? Icons.fit_screen : (_fitMode == 1 ? Icons.crop_free : Icons.aspect_ratio)),
               onPressed: _cycleFit,
             ),
             IconButton(
-              tooltip: 'تخطي المشاهد',
+              tooltip: tr('تخطي المشاهد'),
               icon: Icon(SettingsStore.skipOn ? Icons.visibility_off : Icons.visibility),
               onPressed: _showSkipDialog,
             ),
             if (_rate != 1.0)
               Text(_rateLabel(_rate), style: const TextStyle(fontWeight: FontWeight.bold)),
-            IconButton(tooltip: 'سرعة التشغيل', icon: const Icon(Icons.speed), onPressed: _showSpeed),
+            IconButton(tooltip: tr('سرعة التشغيل'), icon: const Icon(Icons.speed), onPressed: _showSpeed),
             IconButton(icon: const Icon(Icons.subtitles_outlined), onPressed: _showTracks),
           ]),
           Column(children: [
@@ -1340,7 +1341,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               children: [
                 // اتجاه RTL هنا فقط حتى تنعرض الترجمة العربية بعلامات الترقيم الصحيحة
                 Directionality(
-                  textDirection: TextDirection.rtl,
+                  textDirection: L10n.dir,
                   child: Video(
                     controller: _video,
                     fit: _fits[_fitMode],
@@ -1364,7 +1365,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Directionality(
-                            textDirection: TextDirection.rtl,
+                            textDirection: L10n.dir,
                             child: Text(_note!, style: const TextStyle(fontSize: 15)),
                           ),
                         ),

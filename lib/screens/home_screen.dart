@@ -1,5 +1,6 @@
 import '../widgets/update_dialog.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/addon.dart';
 import '../core/addon_search.dart';
 import '../core/addon_store.dart';
@@ -196,7 +197,7 @@ class HomeScreenState extends State<HomeScreen> {
           leading: const Icon(Icons.sync_alt, size: 32),
           title: const Text('ما كو شي لعرضه من Trakt'),
           subtitle: const Text('فعّل الترشيحات أو اختر قوائم تظهر بالرئيسية. اضغط للفتح.'),
-          trailing: const Icon(Icons.chevron_left),
+          trailing: Icon(chevronIcon),
           onTap: () async {
             await Navigator.push(context, MaterialPageRoute(builder: (_) => const TraktScreen()));
             if (mounted) reload();

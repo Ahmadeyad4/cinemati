@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../widgets/focus_card.dart';
@@ -111,8 +112,8 @@ class _SearchScreenState extends State<SearchScreen> {
           controller: _ctrl,
           autofocus: true,
           textInputAction: TextInputAction.search,
-          decoration: const InputDecoration(
-            hintText: 'ابحث عن فيلم أو مسلسل',
+          decoration: InputDecoration(
+            hintText: tr('ابحث عن فيلم أو مسلسل'),
             border: InputBorder.none,
           ),
           onChanged: _onChanged,

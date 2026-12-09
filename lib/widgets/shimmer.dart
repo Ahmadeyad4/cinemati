@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Text;
+import '../core/l10n_widgets.dart';
 import 'poster_metrics.dart';
 
 /// يعطي لوناً ينبض بين درجتين، لاستخدامه بهياكل التحميل (Skeleton)
