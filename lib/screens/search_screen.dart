@@ -5,6 +5,7 @@ import '../core/models.dart';
 import '../core/tmdb.dart';
 import '../widgets/focus_card.dart';
 import '../widgets/poster_row.dart';
+import 'genre_screen.dart';
 import 'person_screen.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
@@ -27,6 +28,44 @@ class _SearchScreenState extends State<SearchScreen> {
   final _ctrl = TextEditingController();
   Timer? _debounce;
   Future<_Results>? _future;
+  late final Future<List<GenreRef>> _genres = Tmdb.genres();
+
+  Widget _genreBrowser() {
+    return FutureBuilder<List<GenreRef>>(
+      future: _genres,
+      builder: (context, s) {
+        final list = s.data;
+        if (list == null || list.isEmpty) {
+          return Center(
+            child: s.connectionState != ConnectionState.done
+                ? const CircularProgressIndicator()
+                : const Text('اكتب اسم فيلم أو مسلسل'),
+          );
+        }
+        return ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            const Text('تصفح حسب النوع', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final g in list)
+                  ActionChip(
+                    label: Text(g.name),
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => GenreScreen(genre: g)),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   void _run(String v) {
     setState(() => _future = v.trim().isEmpty ? null : _search(v));
@@ -134,7 +173,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ],
       ),
       body: _future == null
-          ? const Center(child: Text('اكتب اسم فيلم أو مسلسل'))
+          ? _genreBrowser()
           : FutureBuilder<_Results>(
               future: _future,
               builder: (context, s) {

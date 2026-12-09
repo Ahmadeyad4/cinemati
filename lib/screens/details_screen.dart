@@ -19,6 +19,7 @@ import '../widgets/poster_row.dart';
 import '../widgets/shimmer.dart';
 import '../widgets/torrent_settings.dart';
 import 'downloads_screen.dart';
+import 'genre_screen.dart';
 import 'person_screen.dart';
 import 'streams_screen.dart';
 import 'trakt_screen.dart';
@@ -394,17 +395,42 @@ class _DetailsScreenState extends State<DetailsScreen> {
 
   // ---------- الواجهة ----------
 
-  Widget _chip(String text, {IconData? icon, Color? iconColor}) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(8)),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[Icon(icon, size: 14, color: iconColor ?? Colors.white70), const SizedBox(width: 4)],
-            Text(text, style: const TextStyle(fontSize: 12)),
-          ],
+  Widget _chip(String text, {IconData? icon, Color? iconColor, VoidCallback? onTap}) => Material(
+        color: Colors.white10,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (icon != null) ...[Icon(icon, size: 14, color: iconColor ?? Colors.white70), const SizedBox(width: 4)],
+                Text(text, style: const TextStyle(fontSize: 12)),
+              ],
+            ),
+          ),
         ),
       );
+
+  /// الضغط على النوع يفتح كل أفلام/مسلسلات هذا النوع
+  Future<void> _openGenre(int id, String name) async {
+    final type = isSeries ? 'tv' : 'movie';
+    GenreRef? ref;
+    try {
+      final all = await Tmdb.genres();
+      for (final g in all) {
+        if ((isSeries ? g.tvId : g.movieId) == id) {
+          ref = g;
+          break;
+        }
+      }
+    } catch (_) {}
+    ref ??= GenreRef(name: name, movieId: isSeries ? null : id, tvId: isSeries ? id : null);
+    if (!mounted) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => GenreScreen(genre: ref!, initialType: type)));
+  }
 
   Widget _meta() {
     return ValueListenableBuilder<TmdbExtra?>(
@@ -420,7 +446,11 @@ class _DetailsScreenState extends State<DetailsScreen> {
             _chip(isSeries ? 'مسلسل' : 'فيلم'),
             if (e?.rating != null) _chip(e!.rating!.toStringAsFixed(1), icon: Icons.star_rounded, iconColor: Colors.amber),
             if (runtime != null) _chip(runtime, icon: Icons.schedule),
-            for (final g in (e?.genres ?? const <String>[]).take(3)) _chip(g),
+            for (var i = 0; i < (e?.genres.length ?? 0) && i < 3; i++)
+              _chip(
+                e!.genres[i],
+                onTap: i < e.genreIds.length ? () => _openGenre(e.genreIds[i], e.genres[i]) : null,
+              ),
           ],
         );
       },
