@@ -7,6 +7,7 @@ import '../core/export_service.dart';
 import '../core/scan_queue.dart';
 import '../core/settings_store.dart';
 import '../core/skip_store.dart';
+import '../core/update_manager.dart';
 import '../widgets/torrent_settings.dart';
 import 'player_screen.dart';
 
@@ -176,6 +177,134 @@ class DownloadsScreen extends StatelessWidget {
     }
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(SnackBar(content: Text(msg)));
+  }
+
+  // ---------- كارت تحديث التطبيق ----------
+
+  String _updateLine(UpdateManager um) {
+    final size = um.info?.size;
+    final p = um.progress;
+    switch (um.state) {
+      case UpdateState.downloading:
+        final parts = <String>[p == null ? 'جاري تنزيل التحديث' : 'جاري تنزيل التحديث ${DownloadManager.fmtPct(p)}'];
+        if (size != null && size > 0 && p != null) parts.add(DownloadManager.fmtDoneOfTotal(size, p));
+        if (um.status.contains('ضعيف')) parts.add(um.status);
+        return parts.join(' • ');
+      case UpdateState.paused:
+        return 'متوقف${p != null ? ' ${DownloadManager.fmtPct(p)}' : ''}';
+      case UpdateState.ready:
+        return 'اكتمل التنزيل • اضغط للتثبيت';
+      case UpdateState.failed:
+        return um.status;
+      case UpdateState.idle:
+        return '';
+    }
+  }
+
+  Future<void> _installUpdate(BuildContext context) async {
+    final err = await UpdateManager.instance.install();
+    if (err != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(err)));
+    }
+  }
+
+  Future<void> _confirmCancelUpdate(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('إلغاء تحديث التطبيق؟'),
+        content: const Text('راح يتحذف الجزء المنزّل من التحديث'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('رجوع')),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('إلغاء التحديث')),
+        ],
+      ),
+    );
+    if (ok == true) UpdateManager.instance.cancel();
+  }
+
+  Widget _updateCard(BuildContext context) {
+    final um = UpdateManager.instance;
+    final info = um.info;
+    if (!um.active || info == null) return const SizedBox.shrink();
+    final ready = um.state == UpdateState.ready;
+    final inProgress = um.state == UpdateState.downloading || um.state == UpdateState.paused;
+    final cs = Theme.of(context).colorScheme;
+
+    Widget action;
+    if (ready) {
+      action = FilledButton(onPressed: () => _installUpdate(context), child: const Text('تثبيت'));
+    } else if (um.state == UpdateState.downloading) {
+      action = IconButton(tooltip: tr('إيقاف مؤقت'), icon: const Icon(Icons.pause_circle_outline, size: 28), onPressed: um.pause);
+    } else if (um.state == UpdateState.paused) {
+      action = IconButton(tooltip: tr('استئناف'), icon: const Icon(Icons.play_circle_outline, size: 28), onPressed: um.resume);
+    } else {
+      action = IconButton(tooltip: tr('إعادة المحاولة'), icon: const Icon(Icons.refresh), onPressed: um.resume);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: Material(
+        color: _card,
+        borderRadius: BorderRadius.circular(12),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: ready ? () => _installUpdate(context) : null,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 10, 4, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(color: cs.primary.withOpacity(0.18), borderRadius: BorderRadius.circular(8)),
+                  child: Icon(ready ? Icons.system_update : Icons.system_update_alt, color: cs.primary),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('تحديث سينماتي ${info.version}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 4),
+                      Text(
+                        _updateLine(um),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: ready
+                              ? const Color(0xFF66BB6A)
+                              : um.state == UpdateState.failed
+                                  ? Colors.redAccent
+                                  : um.state == UpdateState.paused
+                                      ? Colors.amber
+                                      : Colors.white70,
+                        ),
+                      ),
+                      if (inProgress)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8, left: 8),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(2),
+                            child: LinearProgressIndicator(value: (um.progress ?? 0) > 0 ? um.progress : null, minHeight: 4),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                action,
+                IconButton(
+                  tooltip: tr('إلغاء'),
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () => ready ? UpdateManager.instance.cancel() : _confirmCancelUpdate(context),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   // ---------- التجميع والعرض ----------
@@ -475,9 +604,11 @@ class DownloadsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final dm = DownloadManager.instance;
     return AnimatedBuilder(
-      animation: Listenable.merge([dm, ScanQueue.changes]),
+      animation: Listenable.merge([dm, ScanQueue.changes, UpdateManager.instance]),
       builder: (context, _) {
         final all = dm.all;
+        final um = UpdateManager.instance;
+        final updating = um.active && um.state != UpdateState.ready ? 1 : 0;
         final active = all.where((r) => !r.isComplete).toList();
         final done = all.where((r) => r.isComplete).toList();
         return DefaultTabController(
@@ -494,15 +625,23 @@ class DownloadsScreen extends StatelessWidget {
               ],
               bottom: TabBar(
                 tabs: [
-                  Tab(child: Text('جارٍ (${active.length})')),
+                  Tab(child: Text('جارٍ (${active.length + updating})')),
                   Tab(child: Text('مكتمل (${done.length})')),
                 ],
               ),
             ),
-            body: TabBarView(
+            body: Column(
               children: [
-                _list(context, active, 'ما كو تنزيلات جارية'),
-                _list(context, done, 'ما كو تنزيلات مكتملة'),
+                // كارت التحديث ثابت فوق الصفحتين حتى يبين دايماً
+                _updateCard(context),
+                Expanded(
+                  child: TabBarView(
+                    children: [
+                      _list(context, active, 'ما كو تنزيلات جارية'),
+                      _list(context, done, 'ما كو تنزيلات مكتملة'),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

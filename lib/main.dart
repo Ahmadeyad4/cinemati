@@ -15,6 +15,7 @@ import 'core/trakt_history.dart';
 import 'core/trakt_sync.dart';
 import 'core/watchlist_store.dart';
 import 'core/settings_store.dart';
+import 'core/update_manager.dart';
 import 'core/update_notifier.dart';
 import 'core/updater.dart';
 import 'widgets/update_dialog.dart';
@@ -33,6 +34,7 @@ Future<void> main() async {
     await TmdbCache.init();
     await TraktStore.init();
     await DownloadManager.instance.init();
+    await UpdateManager.instance.init(); // يسترجع تحديث كان نازل أو جاهز للتثبيت
   } catch (e, st) {
     // بدل ما يسكّر التطبيق، نعرض سبب الخطأ على الشاشة
     runApp(MaterialApp(
@@ -82,6 +84,20 @@ class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     // يستقبل روابط stremio:// (وأيضاً الرابط الذي فتح التطبيق من البداية)
     _sub = AppLinks().uriLinkStream.listen(_onLink, onError: (_) {});
+    // لما يخلص تنزيل التحديث: تنبيه صغير بأي صفحة، والضغط عليه يفتح التثبيت
+    UpdateManager.onReady = (info) {
+      _msgKey.currentState?.showSnackBar(SnackBar(
+        content: Text('تحديث ${info.version} جاهز للتثبيت'),
+        duration: const Duration(seconds: 10),
+        action: SnackBarAction(
+          label: tr('تثبيت'),
+          onPressed: () async {
+            final err = await UpdateManager.instance.install();
+            if (err != null) _msgKey.currentState?.showSnackBar(SnackBar(content: Text(err)));
+          },
+        ),
+      ));
+    };
     // فحص التحديث بعد ما يفتح التطبيق بثواني (مرة كل 3 ساعات بالكثير)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Future.delayed(const Duration(seconds: 4), _autoUpdate);
@@ -113,6 +129,7 @@ class _CinematiAppState extends State<CinematiApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    UpdateManager.onReady = null;
     _sub?.cancel();
     super.dispose();
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart' hide Text;
 import '../core/l10n_widgets.dart';
 import '../core/settings_store.dart';
+import '../core/update_manager.dart';
 import '../core/update_notifier.dart';
 import '../core/updater.dart';
 
@@ -30,6 +31,20 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
     return;
   }
   UpdateNotifier.markSeen(info.version); // شافها بالتطبيق: ما نرسل إشعار عنها
+
+  // التحديث موجود أصلاً (ينزل أو جاهز): الكارت بصفحة التنزيلات
+  final um = UpdateManager.instance;
+  if (um.has(info.version)) {
+    if (manual) {
+      if (um.state == UpdateState.ready) {
+        final err = await um.install();
+        if (err != null && context.mounted) _snack(context, err);
+      } else {
+        _snack(context, 'التحديث ${um.state == UpdateState.paused ? 'متوقف' : 'ينزل'} بصفحة التنزيلات');
+      }
+    }
+    return;
+  }
   if (!manual && SettingsStore.skippedVersion == info.version) return;
 
   final size = info.size == null ? '' : ' • ${(info.size! / 1048576).toStringAsFixed(0)} MB';
@@ -66,50 +81,9 @@ Future<void> checkForUpdate(BuildContext context, {bool manual = false}) async {
   await _runInstall(context, info);
 }
 
+/// يبدأ التنزيل بالخلفية: بدون نافذة تحجب الشاشة، والتقدم يطلع كارت بصفحة التنزيلات
 Future<void> _runInstall(BuildContext context, UpdateInfo info) async {
-  final dl = UpdateDownload(info);
-  showDialog(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => PopScope(
-      canPop: false,
-      child: AlertDialog(
-        title: const Text('تحميل التحديث'),
-        content: ValueListenableBuilder<double?>(
-          valueListenable: dl.progress,
-          builder: (_, p, __) => ValueListenableBuilder<String>(
-            valueListenable: dl.status,
-            builder: (_, st, __) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                LinearProgressIndicator(value: p),
-                const SizedBox(height: 12),
-                Text(p == null ? st : '${(p * 100).round()}% • $st'),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(onPressed: dl.cancel, child: const Text('إيقاف')),
-          ValueListenableBuilder<bool>(
-            valueListenable: dl.paused,
-            builder: (_, paused, __) => FilledButton.icon(
-              onPressed: paused ? dl.resume : dl.pause,
-              icon: Icon(paused ? Icons.play_arrow : Icons.pause),
-              label: Text(paused ? 'استمرار' : 'إيقاف مؤقت'),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-  final err = await dl.run();
+  await UpdateManager.instance.start(info);
   if (!context.mounted) return;
-  Navigator.pop(context); // يسكّر حوار التقدم
-  if (err == 'cancelled') {
-    _snack(context, 'تم إيقاف التحميل. المرة الجاية يكمل من نفس المكان');
-  } else if (err != null) {
-    _snack(context, err);
-  }
+  _snack(context, 'بدأ تنزيل التحديث. تتابعه من صفحة التنزيلات وتكمل استخدام التطبيق عادي');
 }

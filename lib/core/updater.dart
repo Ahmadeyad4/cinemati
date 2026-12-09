@@ -49,6 +49,27 @@ class Updater {
     return false;
   }
 
+  /// مكان ملف الـ APK المحمّل لهذي النسخة
+  static Future<File> apkFile(UpdateInfo u) async {
+    final dir = await getTemporaryDirectory();
+    return File('${dir.path}/cinemati-${u.version}.apk');
+  }
+
+  /// يفتح شاشة تثبيت أندرويد للملف المحمّل. يرجع null لو انفتحت، أو نص الخطأ
+  static Future<String?> install(UpdateInfo u) async {
+    final file = await apkFile(u);
+    if (!await file.exists()) return 'ملف التحديث مو موجود، نزّله من جديد';
+    final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+    if (r.type == ResultType.done) return null;
+    // التثبيت المباشر ما اشتغل: نفتح الرابط بالمتصفح كاحتياط
+    try {
+      await launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication);
+      return 'تعذر فتح شاشة التثبيت (${r.message}). فتحنا الرابط بالمتصفح، نزّل الملف وثبّته منه';
+    } catch (_) {
+      return 'تعذر فتح شاشة التثبيت: ${r.message}';
+    }
+  }
+
   /// يرجع معلومات التحديث لو فيه نسخة أحدث وملف APK جاهز، وإلا null
   static Future<UpdateInfo?> check() async {
     if (!configured) return null;
@@ -125,12 +146,11 @@ class UpdateDownload {
     return _wake!.future;
   }
 
-  /// يرجع null لو انفتحت شاشة التثبيت، 'cancelled' لو أُوقف، أو نص الخطأ
+  /// يحمّل الملف فقط (التثبيت يصير لما المستخدم يضغط). يرجع null لو اكتمل التحميل، 'cancelled' لو أُوقف، أو نص الخطأ
   Future<String?> run() async {
     try {
       final u = info;
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/cinemati-${u.version}.apk');
+      final file = await Updater.apkFile(u);
       final total = u.size ?? 0;
       if (total > 0 && await file.exists() && await file.length() > total) await file.delete();
 
@@ -204,17 +224,9 @@ class UpdateDownload {
         await file.delete();
         return 'التحميل تالف، جرّب مرة ثانية';
       }
-      status.value = 'جاري فتح التثبيت...';
-
-      final r = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
-      if (r.type == ResultType.done) return null;
-      // التثبيت المباشر ما اشتغل: نفتح الرابط بالمتصفح كاحتياط
-      try {
-        await launchUrl(Uri.parse(u.url), mode: LaunchMode.externalApplication);
-        return 'تعذر فتح شاشة التثبيت (${r.message}). فتحنا الرابط بالمتصفح، نزّل الملف وثبّته منه';
-      } catch (_) {
-        return 'تعذر فتح شاشة التثبيت: ${r.message}';
-      }
+      progress.value = 1;
+      status.value = 'جاهز للتثبيت';
+      return null;
     } catch (e) {
       return 'فشل التحديث: $e';
     }

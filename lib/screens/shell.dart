@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart' hide Text;
 import '../core/l10n_widgets.dart';
+import '../core/update_manager.dart';
 import 'downloads_screen.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
@@ -55,7 +56,12 @@ class _AppShellState extends State<AppShell> {
             _tab(4, () => const ProfileScreen()),
           ],
         ),
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: AnimatedBuilder(
+          animation: UpdateManager.instance,
+          builder: (context, _) {
+            // نقطة على أيقونة التنزيلات لما التحديث جاهز للتثبيت
+            final ready = UpdateManager.instance.state == UpdateState.ready;
+            return NavigationBar(
           selectedIndex: _index,
           onDestinationSelected: _select,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -63,9 +69,15 @@ class _AppShellState extends State<AppShell> {
             NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: tr('الرئيسية')),
             NavigationDestination(icon: Icon(Icons.search), selectedIcon: Icon(Icons.search), label: tr('بحث')),
             NavigationDestination(icon: Icon(Icons.video_library_outlined), selectedIcon: Icon(Icons.video_library), label: tr('مكتبتي')),
-            NavigationDestination(icon: Icon(Icons.download_outlined), selectedIcon: Icon(Icons.download), label: tr('التنزيلات')),
+            NavigationDestination(
+              icon: Badge(isLabelVisible: ready, child: const Icon(Icons.download_outlined)),
+              selectedIcon: Badge(isLabelVisible: ready, child: const Icon(Icons.download)),
+              label: tr('التنزيلات'),
+            ),
             NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: tr('حسابي')),
           ],
+            );
+          },
         ),
       ),
     );
