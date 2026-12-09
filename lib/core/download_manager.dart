@@ -912,6 +912,29 @@ class DownloadManager extends ChangeNotifier {
       _pump();
       return;
     }
+    // تنزيل مباشر فاشل (مثلاً انقطع النت): نحاول نكمّل من الجزء المحمّل بدل ما نمسحه ونبدي من الصفر
+    if (!r.isTorrent && !r.isComplete) {
+      try {
+        final t = await FileDownloader().taskForId(r.id);
+        if (t is DownloadTask) {
+          final oldProgress = r.progress; // نحفظ التقدم حتى ما يرجع 0% بالشاشة
+          if (await FileDownloader().resume(t)) {
+            r.status = TaskStatus.enqueued.index;
+            r.progress = oldProgress;
+            _persist(r);
+            notifyListeners();
+            return;
+          }
+          // ما نقدر نكمّل (السيرفر ما يدعم، أو الملف المؤقت انحذف): نعيد جدولة نفس المهمة
+          if (await FileDownloader().enqueue(t)) {
+            r.status = TaskStatus.enqueued.index;
+            _persist(r);
+            notifyListeners();
+            return;
+          }
+        }
+      } catch (_) {}
+    }
     final url = r.url, title = r.title, videoId = r.videoId, type = r.type;
     final idx = r.fileIdx;
     await remove(r);
