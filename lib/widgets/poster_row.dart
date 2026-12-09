@@ -8,6 +8,7 @@ import '../core/trakt_history.dart';
 import '../core/trakt_progress.dart';
 import '../screens/details_screen.dart';
 import 'focus_card.dart';
+import 'localized_item.dart';
 import 'poster_metrics.dart';
 import 'shimmer.dart';
 
@@ -172,7 +173,10 @@ class PosterCard extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 4),
-            Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            LocalizedItem(
+              item: item,
+              builder: (_, loc) => Text(loc.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
             Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: Colors.white54)),
           ],
         ),

@@ -8,6 +8,7 @@ import '../core/tmdb.dart';
 import '../core/watchlist_store.dart';
 import '../screens/details_screen.dart';
 import '../screens/streams_screen.dart';
+import 'localized_item.dart';
 import 'shimmer.dart';
 
 const _bg = Color(0xFF0B0B10);
@@ -176,13 +177,16 @@ class _HeroBannerState extends State<HeroBanner> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                item.name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  shadows: const [Shadow(blurRadius: 8, color: Colors.black87)],
+              LocalizedItem(
+                item: item,
+                builder: (_, loc) => Text(
+                  loc.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    shadows: const [Shadow(blurRadius: 8, color: Colors.black87)],
+                  ),
                 ),
               ),
               const SizedBox(height: 6),
@@ -193,15 +197,20 @@ class _HeroBannerState extends State<HeroBanner> {
                   _chip(item.type == 'series' ? 'مسلسل' : 'فيلم'),
                 ],
               ),
-              if (item.description?.isNotEmpty == true) ...[
-                const SizedBox(height: 8),
-                Text(
-                  item.description!,
-                  maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 13, height: 1.4, color: Colors.white70),
-                ),
-              ],
+              LocalizedItem(
+                item: item,
+                builder: (_, loc) => loc.description?.isNotEmpty == true
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          loc.description!,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13, height: 1.4, color: Colors.white70),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
               const SizedBox(height: 12),
               Row(
                 children: [

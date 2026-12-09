@@ -121,7 +121,54 @@ class Tmdb {
       description: j['overview']?.toString(),
       year: date.length >= 4 ? date.substring(0, 4) : null,
       rating: _rating(j),
+      lang: L10n.tmdbLang,
     );
+  }
+
+  // ───── ترجمة العنوان والوصف للغة التطبيق الحالية ─────
+  // العناصر المخزّنة (المفضلة، المتابعة، Trakt) والجاية من الإضافات تحتفظ بلغتها القديمة،
+  // فنجيب اسمها ووصفها من TMDB باللغة الحالية (مع كاش بالذاكرة وعلى القرص).
+  static final _locMemo = <String, MetaItem>{};
+
+  static String _locKey(MetaItem m) => '${L10n.tmdbLang}|${m.type}|${m.id}';
+
+  /// هل هذا العنصر يحتاج ترجمة للغة الحالية؟
+  static bool needsLocalize(MetaItem m) => m.lang != L10n.tmdbLang && !_locMemo.containsKey(_locKey(m));
+
+  /// النسخة المترجمة لو جاهزة بالذاكرة، وإلا العنصر نفسه
+  static MetaItem localizedNow(MetaItem m) => m.lang == L10n.tmdbLang ? m : (_locMemo[_locKey(m)] ?? m);
+
+  /// يرجع العنصر باسمه ووصفه بلغة التطبيق الحالية. عند أي فشل يرجع العنصر كما هو.
+  static Future<MetaItem> localize(MetaItem m) async {
+    if (m.lang == L10n.tmdbLang) return m;
+    final key = _locKey(m);
+    final memo = _locMemo[key];
+    if (memo != null) return memo;
+    final lang = L10n.tmdbLang;
+    try {
+      final isTv = m.type == 'series';
+      String? tmdbId;
+      if (m.isTmdb) {
+        tmdbId = m.id;
+      } else if (m.id.startsWith('tt')) {
+        tmdbId = await findByImdb(m.id, m.type);
+      }
+      if (tmdbId == null) return m;
+      final j = await _detail(tmdbId, isTv ? 'tv' : 'movie');
+      final name = (j['title'] ?? j['name'] ?? '').toString();
+      final overview = j['overview']?.toString();
+      final out = m.withText(
+        name: name.isNotEmpty ? name : m.name,
+        // لو TMDB ما عنده وصف بهذي اللغة نخلي القديم بدل ما نترك الخانة فاضية
+        description: (overview != null && overview.isNotEmpty) ? overview : m.description,
+        lang: lang,
+      );
+      if (_locMemo.length > 800) _locMemo.clear();
+      if (lang == L10n.tmdbLang) _locMemo[key] = out;
+      return out;
+    } catch (_) {
+      return m;
+    }
   }
 
   /// type: 'movie' أو 'tv'

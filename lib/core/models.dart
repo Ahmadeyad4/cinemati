@@ -9,6 +9,7 @@ class MetaItem {
   final String? year;
   final double? rating; // تقييم 0..10 (TMDB أو IMDb من الإضافة)
   final bool isTmdb; // true = الـ id هو معرّف TMDB
+  final String? lang; // لغة TMDB اللي جاء بها الاسم والوصف (null = غير معروفة: مخزّن أو من إضافة)
 
   const MetaItem({
     required this.id,
@@ -20,7 +21,22 @@ class MetaItem {
     this.year,
     this.rating,
     this.isTmdb = false,
+    this.lang,
   });
+
+  /// نسخة بالاسم والوصف بلغة معيّنة (الباقي نفسه)
+  MetaItem withText({required String name, String? description, required String lang}) => MetaItem(
+        id: id,
+        type: type,
+        name: name,
+        poster: poster,
+        background: background,
+        description: description,
+        year: year,
+        rating: rating,
+        isTmdb: isTmdb,
+        lang: lang,
+      );
 
   factory MetaItem.fromStremio(Map<String, dynamic> j) => MetaItem(
         id: j['id']?.toString() ?? '',

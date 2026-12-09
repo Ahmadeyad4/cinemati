@@ -56,12 +56,18 @@ class _DetailsScreenState extends State<DetailsScreen> {
   Future<MovieCollection?>? _collection;
   Future<List<MetaItem>>? _similar;
 
-  MetaItem get item => widget.item;
+  MetaItem? _loc; // نفس العنصر باسمه ووصفه بلغة التطبيق الحالية
+  MetaItem get item => _loc ?? Tmdb.localizedNow(widget.item);
   bool get isSeries => item.type == 'series';
 
   @override
   void initState() {
     super.initState();
+    if (Tmdb.needsLocalize(widget.item)) {
+      Tmdb.localize(widget.item).then((m) {
+        if (mounted && m.lang != widget.item.lang) setState(() => _loc = m);
+      });
+    }
     _ids = _resolve();
     // مسلسل: نسحب علاماته من Trakt الآن (يبين اللي علّمته بالتطبيق الرسمي)
     if (isSeries) {
